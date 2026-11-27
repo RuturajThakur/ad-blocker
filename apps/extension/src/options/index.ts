@@ -9,12 +9,14 @@
 import {
   AUTO_REFRESH_DEFAULT,
   AUTO_REFRESH_KEY,
+  COSMETIC_LAST_ATTEMPT_KEY,
   COSMETIC_LAST_REFRESHED_KEY,
   PAUSED_HOSTS_KEY,
   SOURCE_DEFAULTS,
   SOURCE_IDS,
   TOGGLE_PAUSE_COMMAND,
   type Message,
+  type RefreshAttempt,
   type Response,
 } from '../shared/messages.js';
 import { readPausedHosts, readSourcePrefs } from '../shared/prefs.js';
@@ -28,7 +30,8 @@ function toast(text: string): void {
   toastEl.textContent = text;
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+  // Errors carry a reason worth reading; give them longer on screen.
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), text.length > 40 ? 6000 : 1800);
 }
 
 function send(msg: Message): Promise<Response> {
@@ -69,15 +72,33 @@ async function readLastRefreshed(): Promise<string | null> {
 
 /** "Last updated" line. Never-refreshed installs use the bundled lists,
  *  which were current at build time, so say that instead of "never". */
+async function readLastAttempt(): Promise<RefreshAttempt | null> {
+  const stored = await chrome.storage.local.get([COSMETIC_LAST_ATTEMPT_KEY]);
+  const v = stored[COSMETIC_LAST_ATTEMPT_KEY] as RefreshAttempt | undefined;
+  return v && typeof v.at === 'string' && Array.isArray(v.failures) ? v : null;
+}
+
+const fmtDate = (d: Date): string =>
+  d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+/** One line per failed list, e.g. "EasyList: fetch failed: HTTP 503". */
+function describeFailures(attempt: RefreshAttempt): string {
+  return attempt.failures.map((f) => `${f.sourceId}: ${f.reason}`).join('; ');
+}
+
 async function renderLastRefreshed(): Promise<void> {
   const el = document.getElementById('lastRefreshed');
   if (!el) return;
-  const iso = await readLastRefreshed();
+  const [iso, attempt] = await Promise.all([readLastRefreshed(), readLastAttempt()]);
   const ts = iso ? new Date(iso) : null;
-  el.textContent =
+  let text =
     ts && !Number.isNaN(ts.getTime())
-      ? `Last updated ${ts.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
+      ? `Last updated ${fmtDate(ts)}`
       : 'Using the lists bundled with this version.';
+  if (attempt && attempt.failures.length > 0) {
+    text += ` · Last attempt (${fmtDate(new Date(attempt.at))}) failed for ${describeFailures(attempt)}`;
+  }
+  el.textContent = text;
 }
 
 function setupRefreshNow(): void {
@@ -90,10 +111,18 @@ function setupRefreshNow(): void {
     const resp = await send({ type: 'options:refresh-now' });
     btn.disabled = false;
     btn.textContent = 'Update now';
-    const after = await readLastRefreshed();
+    const [after, attempt] = await Promise.all([readLastRefreshed(), readLastAttempt()]);
     await renderLastRefreshed();
     // The SW only bumps the timestamp when at least one list refreshed.
-    toast(resp.ok && after !== before ? 'Lists updated' : 'Update failed — check your connection');
+    if (!resp.ok) {
+      toast(`Update failed: ${resp.error}`);
+    } else if (after === before) {
+      toast(attempt?.failures.length ? `Update failed: ${describeFailures(attempt)}` : 'Update failed');
+    } else if (attempt?.failures.length) {
+      toast(`Partly updated — ${describeFailures(attempt)}`);
+    } else {
+      toast('Lists updated');
+    }
   });
 }
 
@@ -204,7 +233,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (area !== 'local') return;
   if (PAUSED_HOSTS_KEY in changes) void renderPausedSites();
-  if (COSMETIC_LAST_REFRESHED_KEY in changes) void renderLastRefreshed();
+  if (COSMETIC_LAST_REFRESHED_KEY in changes || COSMETIC_LAST_ATTEMPT_KEY in changes) {
+    void renderLastRefreshed();
+  }
 });
 
 setupRefreshNow();

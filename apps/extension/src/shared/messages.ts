@@ -252,6 +252,19 @@ export function cosmeticStorageKey(sourceId: SourceId): string {
 export const COSMETIC_LAST_REFRESHED_KEY = 'cosmeticLastRefreshed';
 
 /**
+ * `chrome.storage.local` key holding the outcome of the most recent refresh
+ * *attempt* (successful or not): `{ at: ISO string, failures: [{ sourceId,
+ * reason }] }`. Lets the options page explain a failed "Update now" or a
+ * failed scheduled run instead of guessing.
+ */
+export const COSMETIC_LAST_ATTEMPT_KEY = 'cosmeticLastRefreshAttempt';
+
+export interface RefreshAttempt {
+  at: string;
+  failures: { sourceId: string; reason: string }[];
+}
+
+/**
  * `chrome.storage.sync` key for the user's "auto-refresh enabled" preference.
  * Lives in `sync` (alongside the per-source toggles) so it travels with the
  * user across devices. Default is on (`AUTO_REFRESH_DEFAULT`).

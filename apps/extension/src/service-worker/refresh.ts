@@ -38,7 +38,9 @@ import { compile } from '@ad-blocker/filter-compiler-js/compile-browser';
 import {
   AUTO_REFRESH_DEFAULT,
   AUTO_REFRESH_KEY,
+  COSMETIC_LAST_ATTEMPT_KEY,
   COSMETIC_LAST_REFRESHED_KEY,
+  type RefreshAttempt,
   COSMETIC_REFRESH_ALARM,
   COSMETIC_REFRESH_INITIAL_DELAY_MIN,
   COSMETIC_REFRESH_PERIOD_MIN,
@@ -265,6 +267,18 @@ async function doRunRefresh(): Promise<SourceRefreshOutcome[]> {
     } else {
       console.warn('[refresh] source failed', id, outcome.reason);
     }
+  }
+
+  // Record this attempt's failures (empty on full success) so the options
+  // page can say *why* an update failed.
+  const attempt: RefreshAttempt = {
+    at: new Date().toISOString(),
+    failures: outcomes.flatMap((o) => (o.ok ? [] : [{ sourceId: o.sourceId, reason: o.reason }])),
+  };
+  try {
+    await chrome.storage.local.set({ [COSMETIC_LAST_ATTEMPT_KEY]: attempt });
+  } catch (err) {
+    console.debug('[refresh] last-attempt write failed', err);
   }
 
   // Bump the global timestamp only if at least one source actually

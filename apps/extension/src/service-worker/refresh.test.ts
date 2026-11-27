@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   AUTO_REFRESH_KEY,
+  COSMETIC_LAST_ATTEMPT_KEY,
   COSMETIC_LAST_REFRESHED_KEY,
   COSMETIC_REFRESH_ALARM,
   cosmeticStorageKey,
@@ -269,6 +270,23 @@ describe('runRefresh()', () => {
       domain_hide: {},
       domain_exceptions: {},
     });
+  });
+
+  it('records the failure reason of the last attempt', async () => {
+    stubs.syncStore = { easylist: true, easyprivacy: false };
+    stubs.fetchImpl = () => new Response('[Adblock Plus 2.0]', { status: 200 });
+    compileMock.mockRejectedValue(new Error('CompileError: wasm blocked by CSP'));
+
+    await runRefresh();
+
+    const attempt = stubs.localStore[COSMETIC_LAST_ATTEMPT_KEY] as {
+      at: string;
+      failures: { sourceId: string; reason: string }[];
+    };
+    expect(typeof attempt.at).toBe('string');
+    expect(attempt.failures).toEqual([
+      { sourceId: 'easylist', reason: 'compile failed: CompileError: wasm blocked by CSP' },
+    ]);
   });
 
   it('joins a concurrent call instead of starting a second pass', async () => {
