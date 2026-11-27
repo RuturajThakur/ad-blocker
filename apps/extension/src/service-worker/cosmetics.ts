@@ -36,6 +36,7 @@ import {
   type SourceId,
 } from '../shared/messages.js';
 import { isHostPaused, readEnabledSources } from '../shared/prefs.js';
+import { readUserRules, selectorsForHostname, type UserRule } from '../shared/user-rules.js';
 
 /** Bump when the persisted merged-bundle shape or validation policy
  *  changes; older persisted copies are then ignored and rebuilt. */
@@ -133,6 +134,31 @@ let matcherPromise: Promise<CosmeticMatcher> | null = null;
  *  read a stale merged bundle that is about to be deleted. */
 let pendingRemoval: Promise<void> = Promise.resolve();
 const cssCache = new Map<string, string>();
+/** Bumped whenever cached CSS may be stale (list or user-rule changes), so
+ *  a computation that straddles an invalidation doesn't cache old CSS. */
+let cssEpoch = 0;
+/** User rules ("My filters"), cached for the SW's lifetime. Kept separate
+ *  from the list bundle so adding one doesn't force a full list rebuild. */
+let userRulesPromise: Promise<UserRule[]> | null = null;
+
+/** Drop cached user rules (and CSS built from them) after they change. */
+export function invalidateUserRules(): void {
+  userRulesPromise = null;
+  cssEpoch++;
+  cssCache.clear();
+}
+
+function getUserRules(): Promise<UserRule[]> {
+  if (!userRulesPromise) {
+    const p = readUserRules().catch((err: unknown) => {
+      console.debug('[cosmetics] user rules read failed', err);
+      if (userRulesPromise === p) userRulesPromise = null;
+      return [] as UserRule[];
+    });
+    userRulesPromise = p;
+  }
+  return userRulesPromise;
+}
 
 /**
  * Drop the in-memory matcher and the persisted merged bundle. Call when the
@@ -142,6 +168,7 @@ const cssCache = new Map<string, string>();
 export function invalidateCosmetics(): void {
   generation++;
   matcherPromise = null;
+  cssEpoch++;
   cssCache.clear();
   pendingRemoval = chrome.storage.local
     .remove(COSMETIC_MERGED_KEY)
@@ -297,10 +324,16 @@ async function cssForHostname(hostname: string): Promise<string> {
     cssCache.set(hostname, cached);
     return cached;
   }
-  const gen = generation;
-  const { hide } = (await getMatcher()).match(hostname);
-  const css = hide.length > 0 ? buildHideCss(hide) : '';
-  if (gen === generation) {
+  const epoch = cssEpoch;
+  const [matcher, userRules] = await Promise.all([getMatcher(), getUserRules()]);
+  const { hide } = matcher.match(hostname);
+  // User rules go in their own rules so one bad hand-edited selector can't
+  // take the list selectors down with it (CSS drops a whole selector list).
+  const userCss = selectorsForHostname(userRules, hostname)
+    .map((s) => buildHideCss([s]))
+    .join('\n');
+  const css = [hide.length > 0 ? buildHideCss(hide) : '', userCss].filter(Boolean).join('\n');
+  if (epoch === cssEpoch) {
     cssCache.set(hostname, css);
     if (cssCache.size > CSS_CACHE_MAX) {
       cssCache.delete(cssCache.keys().next().value as string);

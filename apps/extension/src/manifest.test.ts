@@ -22,7 +22,7 @@ describe('manifest.json', () => {
   });
 
   it('declares the permissions the SW relies on', () => {
-    for (const p of ['offscreen', 'scripting', 'declarativeNetRequestFeedback', 'alarms']) {
+    for (const p of ['offscreen', 'scripting', 'declarativeNetRequestFeedback', 'alarms', 'contextMenus']) {
       expect(manifest.permissions).toContain(p);
     }
   });

@@ -21,6 +21,7 @@ import {
 } from '../shared/messages.js';
 import { readPausedHosts, readSourcePrefs } from '../shared/prefs.js';
 import { buildBackup, parseBackup } from '../shared/settings-backup.js';
+import { USER_RULES_KEY, readUserRules, type UserRule } from '../shared/user-rules.js';
 
 const toastEl = document.getElementById('toast') as HTMLElement;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -161,10 +162,11 @@ async function renderPausedSites(): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function exportSettings(): Promise<void> {
-  const [lists, sync, pausedHosts] = await Promise.all([
+  const [lists, sync, pausedHosts, userRules] = await Promise.all([
     readSourcePrefs(),
     chrome.storage.sync.get([AUTO_REFRESH_KEY]),
     readPausedHosts().catch(() => [] as string[]),
+    readUserRules().catch(() => [] as UserRule[]),
   ]);
   const backup = buildBackup({
     lists,
@@ -173,6 +175,7 @@ async function exportSettings(): Promise<void> {
         ? (sync[AUTO_REFRESH_KEY] as boolean)
         : AUTO_REFRESH_DEFAULT,
     pausedHosts,
+    userRules,
   });
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -192,6 +195,10 @@ async function importSettings(file: File): Promise<void> {
     if (parsed.pausedHosts) {
       const resp = await send({ type: 'options:set-paused-hosts', hosts: parsed.pausedHosts });
       if (!resp.ok) throw new Error('Could not restore paused sites.');
+    }
+    if (parsed.userRules) {
+      const resp = await send({ type: 'options:set-user-rules', rules: parsed.userRules });
+      if (!resp.ok) throw new Error('Could not restore your filters.');
     }
     toast('Settings imported');
   } catch (err) {
@@ -219,6 +226,53 @@ async function renderShortcut(): Promise<void> {
   else el.parentElement?.replaceChildren('No paused sites. Pause a site from the toolbar popup.');
 }
 
+// ---------------------------------------------------------------------------
+// My filters (user element-hiding rules).
+// ---------------------------------------------------------------------------
+
+async function renderUserRules(): Promise<void> {
+  const list = document.getElementById('rulesList');
+  const empty = document.getElementById('rulesEmpty');
+  if (!list || !empty) return;
+  const rules = await readUserRules().catch(() => [] as UserRule[]);
+
+  const bySite = new Map<string, UserRule[]>();
+  for (const r of rules) bySite.set(r.host, [...(bySite.get(r.host) ?? []), r]);
+
+  list.replaceChildren(
+    ...[...bySite.keys()].sort().map((host) => {
+      const group = document.createElement('section');
+      group.className = 'site-group';
+      const h = document.createElement('h3');
+      h.textContent = host;
+      const ul = document.createElement('ul');
+      ul.className = 'sites';
+      for (const r of bySite.get(host) ?? []) {
+        const li = document.createElement('li');
+        const sel = document.createElement('span');
+        sel.className = 'host';
+        sel.textContent = r.selector;
+        sel.title = `${r.selector}\nAdded ${new Date(r.createdAt).toLocaleString()}`;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = 'Remove';
+        btn.setAttribute('aria-label', `Remove rule ${r.selector} on ${host}`);
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          const resp = await send({ type: 'options:remove-user-rule', host, selector: r.selector });
+          toast(resp.ok ? 'Rule removed. Reload the site to see the change.' : 'Could not remove — try again');
+          btn.disabled = false;
+        });
+        li.append(sel, btn);
+        ul.append(li);
+      }
+      group.append(h, ul);
+      return group;
+    }),
+  );
+  empty.hidden = rules.length > 0;
+}
+
 // Keep the page live if the popup, an import, or another options tab
 // changes state.
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -233,6 +287,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (area !== 'local') return;
   if (PAUSED_HOSTS_KEY in changes) void renderPausedSites();
+  if (USER_RULES_KEY in changes) void renderUserRules();
   if (COSMETIC_LAST_REFRESHED_KEY in changes || COSMETIC_LAST_ATTEMPT_KEY in changes) {
     void renderLastRefreshed();
   }
@@ -246,6 +301,7 @@ void Promise.all([
   bindToggle(AUTO_REFRESH_KEY, AUTO_REFRESH_DEFAULT),
   renderLastRefreshed(),
   renderPausedSites(),
+  renderUserRules(),
 ]);
 
 export {};

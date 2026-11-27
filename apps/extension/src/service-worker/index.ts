@@ -56,7 +56,21 @@ import {
   updateBadgeForAllTabs,
   updateBadgeForTab,
 } from './badge.js';
-import { applyCosmetics, invalidateCosmetics, warmCosmetics } from './cosmetics.js';
+import {
+  applyCosmetics,
+  invalidateCosmetics,
+  invalidateUserRules,
+  warmCosmetics,
+} from './cosmetics.js';
+import {
+  PICKER_MENU_ID,
+  addRuleFromPicker,
+  removeRule,
+  replaceRules,
+  setupPickerMenu,
+  startPicker,
+} from './picker.js';
+import { USER_RULES_KEY } from '../shared/user-rules.js';
 import { runRefresh, setupRefreshAlarm } from './refresh.js';
 
 /**
@@ -260,6 +274,18 @@ chrome.runtime.onInstalled.addListener((details) => {
   // merged bundle was built from the old ones.
   invalidateCosmetics();
   warmCosmetics();
+  void setupPickerMenu().catch((err: unknown) =>
+    console.warn('[sw] context menu setup failed', err),
+  );
+});
+
+// "Hide element…" context-menu entry → picker in the frame that was
+// right-clicked, so elements inside iframes can be picked too.
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId !== PICKER_MENU_ID || tab?.id === undefined) return;
+  startPicker(tab.id, info.frameId ?? 0).catch((err: unknown) =>
+    console.warn('[sw] startPicker failed', err),
+  );
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -356,6 +382,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (Object.keys(changes).some((k) => k.startsWith(COSMETIC_STORAGE_PREFIX))) {
       scheduleCosmeticRebuild();
     }
+    if (USER_RULES_KEY in changes) invalidateUserRules();
   }
 });
 
@@ -366,7 +393,17 @@ chrome.storage.onChanged.addListener((changes, area) => {
 chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
   // Content-script cosmetics request. Routed separately from the popup
   // `Message` union because it needs `sender` (tab, frame, document ids).
-  if ((raw as { type?: unknown } | null)?.type === 'cs:apply-cosmetics') {
+  const rawType = (raw as { type?: unknown } | null)?.type;
+  if (rawType === 'picker:add-rule') {
+    addRuleFromPicker(sender, (raw as { selector?: unknown }).selector)
+      .then(sendResponse)
+      .catch((err: unknown) => {
+        console.warn('[sw] picker add-rule failed', err);
+        sendResponse({ ok: false, error: 'Could not save the rule' });
+      });
+    return true;
+  }
+  if (rawType === 'cs:apply-cosmetics') {
     applyCosmetics(sender)
       .then(() => sendResponse({ ok: true }))
       .catch((err: unknown) => {
@@ -421,6 +458,24 @@ async function handleMessage(raw: unknown): Promise<Response> {
       return popupGetState();
     case 'options:refresh-now':
       await runRefresh();
+      return popupGetState();
+    case 'popup:start-picker': {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab?.id === undefined) return { ok: false, error: 'no active tab' };
+      await startPicker(tab.id);
+      return popupGetState();
+    }
+    case 'options:remove-user-rule':
+      if (typeof msg.host !== 'string' || typeof msg.selector !== 'string') {
+        return { ok: false, error: 'remove-user-rule requires host and selector' };
+      }
+      await removeRule(msg.host, msg.selector);
+      return popupGetState();
+    case 'options:set-user-rules':
+      if (!Array.isArray(msg.rules)) {
+        return { ok: false, error: 'set-user-rules requires a rules array' };
+      }
+      await replaceRules(msg.rules);
       return popupGetState();
     case 'options:set-paused-hosts': {
       if (!Array.isArray(msg.hosts)) {

@@ -22,6 +22,7 @@ const countEl = $('count');
 const hostEl = $('host');
 const noteEl = $('note');
 const pauseBtn = $<HTMLButtonElement>('pause');
+const pickBtn = $<HTMLButtonElement>('pick');
 const resumeAllBtn = $<HTMLButtonElement>('resume-all');
 const pausedCountEl = $('paused-count');
 
@@ -56,6 +57,7 @@ function render(resp: Response): void {
     hostEl.textContent = 'Unavailable';
     statusEl.textContent = 'Could not reach the extension';
     pauseBtn.hidden = true;
+    pickBtn.hidden = true;
     resumeAllBtn.hidden = true;
     return;
   }
@@ -84,6 +86,8 @@ function render(resp: Response): void {
   // Hide the pause button when there's no usable host — pausing a hostless
   // URL has no meaningful semantic.
   pauseBtn.hidden = !host || !resp.enabled;
+  // The picker is useful only where cosmetic rules apply.
+  pickBtn.hidden = state !== 'active';
   if (host) {
     pauseBtn.textContent = resp.pausedOnCurrentHost ? 'Resume on this site' : 'Pause on this site';
     pauseBtn.dataset.host = host;
@@ -117,6 +121,17 @@ async function mutate(msg: Message): Promise<void> {
 pauseBtn.addEventListener('click', () => {
   const host = pauseBtn.dataset.host;
   if (host) void mutate({ type: 'popup:toggle-pause', host });
+});
+
+pickBtn.addEventListener('click', async () => {
+  pickBtn.disabled = true;
+  const resp = await send({ type: 'popup:start-picker' });
+  if (resp.ok) {
+    window.close(); // get out of the way so the user can click the page
+  } else {
+    pickBtn.disabled = false;
+    noteEl.textContent = "Can't pick elements on this page.";
+  }
 });
 
 resumeAllBtn.addEventListener('click', () => {

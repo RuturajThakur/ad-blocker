@@ -5,6 +5,7 @@
 // omits a field leaves that setting untouched on import.
 
 import { AUTO_REFRESH_KEY, SOURCE_IDS, type SourceId } from './messages.js';
+import type { UserRule } from './user-rules.js';
 
 export const BACKUP_FORMAT = 'ad-blocker-settings';
 export const BACKUP_VERSION = 1;
@@ -16,6 +17,9 @@ export interface SettingsBackup {
   lists: Partial<Record<SourceId, boolean>>;
   autoRefresh?: boolean;
   pausedHosts: string[];
+  /** Element-hiding rules from the picker ("My filters"). Optional so
+   *  backups from before the picker still import. */
+  userRules?: UserRule[];
 }
 
 /** What an import should apply. `sync` is written to chrome.storage.sync;
@@ -23,12 +27,15 @@ export interface SettingsBackup {
 export interface ParsedBackup {
   sync: Record<string, boolean>;
   pausedHosts: string[] | null;
+  /** Raw rule entries; the SW sanitizes them. `null` = leave untouched. */
+  userRules: unknown[] | null;
 }
 
 export function buildBackup(input: {
   lists: Record<SourceId, boolean>;
   autoRefresh: boolean;
   pausedHosts: string[];
+  userRules?: UserRule[];
   now?: Date;
 }): SettingsBackup {
   return {
@@ -38,6 +45,7 @@ export function buildBackup(input: {
     lists: { ...input.lists },
     autoRefresh: input.autoRefresh,
     pausedHosts: [...input.pausedHosts],
+    userRules: [...(input.userRules ?? [])],
   };
 }
 
@@ -70,5 +78,7 @@ export function parseBackup(text: string): ParsedBackup {
     ? obj.pausedHosts.filter((h): h is string => typeof h === 'string')
     : null;
 
-  return { sync, pausedHosts };
+  const userRules = Array.isArray(obj.userRules) ? (obj.userRules as unknown[]) : null;
+
+  return { sync, pausedHosts, userRules };
 }

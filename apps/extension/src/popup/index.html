@@ -106,6 +106,21 @@
       body[data-state='paused'] button.primary { background: var(--paused); }
       button.primary:hover { filter: brightness(1.06); }
       button.primary:disabled { opacity: 0.55; cursor: progress; }
+      button.secondary {
+        width: 100%;
+        padding: 8px 12px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: transparent;
+        color: var(--text);
+        font: inherit;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+      }
+      button.secondary:hover { background: var(--surface); }
       button.link {
         justify-self: center;
         padding: 2px 4px;
@@ -149,6 +164,10 @@
         </div>
       </section>
       <button id="pause" class="primary" type="button" hidden>Pause on this site</button>
+      <button id="pick" class="secondary" type="button" hidden>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="M13 13l6 6"/></svg>
+        Hide an element
+      </button>
       <p id="note" class="note" role="status"></p>
       <button id="resume-all" class="link" type="button" hidden>
         Resume everywhere (<span id="paused-count">0</span> paused)

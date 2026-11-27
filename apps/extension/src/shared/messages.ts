@@ -24,7 +24,13 @@ export type Message =
   | { type: 'options:refresh-now' }
   /** Options page settings import: replace the paused-hosts list. The SW
    *  normalises each entry to its eTLD+1 and drops invalid ones. */
-  | { type: 'options:set-paused-hosts'; hosts: string[] };
+  | { type: 'options:set-paused-hosts'; hosts: string[] }
+  /** Popup "Hide an element": inject the picker into the active tab. */
+  | { type: 'popup:start-picker' }
+  /** Options "My filters": delete one user rule. */
+  | { type: 'options:remove-user-rule'; host: string; selector: string }
+  /** Settings import: replace all user rules (sanitized by the SW). */
+  | { type: 'options:set-user-rules'; rules: unknown[] };
 
 /** Name of the `commands` entry (manifest.json) that toggles pause on the
  *  active tab's site. */
@@ -34,7 +40,13 @@ export const TOGGLE_PAUSE_COMMAND = 'toggle-pause';
  *  resolves the frame's cosmetic selectors and injects them with
  *  `chrome.scripting.insertCSS` (user origin) into the sender's document.
  *  Handled outside the popup `Message` router because it needs `sender`. */
-export type ContentMessage = { type: 'cs:apply-cosmetics' };
+export type ContentMessage =
+  | { type: 'cs:apply-cosmetics' }
+  /** Element picker → SW: save `selector` as a user rule for the sender
+   *  tab's site and apply it right away. */
+  | { type: 'picker:add-rule'; selector: string };
+
+export type PickerResponse = { ok: true } | { ok: false; error: string };
 
 /** SW → offscreen document: which of these selectors does Chrome accept? */
 export type OffscreenMessage = {

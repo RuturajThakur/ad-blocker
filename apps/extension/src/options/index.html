@@ -81,6 +81,11 @@
       .sites li + li { border-top: 1px solid var(--border); }
       .sites .host { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, 'Cascadia Mono', monospace; font-size: 13px; }
       .empty { padding: 14px 16px; color: var(--muted); }
+      .site-group + .site-group { border-top: 1px solid var(--border); }
+      .site-group h3 { margin: 0; padding: 12px 16px 4px; font-size: 13px; font-weight: 600; }
+      .site-group .sites li + li { border-top: 0; }
+      .site-group .sites li { padding: 6px 16px; }
+      .site-group:last-child .sites li:last-child { padding-bottom: 12px; }
 
       .toast {
         position: fixed;
@@ -171,12 +176,21 @@
         <div id="pausedEmpty" class="empty">No paused sites. Pause a site from the toolbar popup or press <kbd id="shortcut">Alt+Shift+P</kbd>.</div>
       </div>
 
+      <h2>My filters</h2>
+      <div class="card">
+        <div id="rulesList"></div>
+        <div id="rulesEmpty" class="empty">
+          No custom rules yet. To hide something a list missed, right-click it and choose
+          <strong>Hide element…</strong>, or use <strong>Hide an element</strong> in the toolbar popup.
+        </div>
+      </div>
+
       <h2>Backup</h2>
       <div class="card">
         <div class="row">
           <div class="text">
             <div class="title">Export or import settings</div>
-            <div class="desc">Filter lists, update preference and paused sites, as a JSON file.</div>
+            <div class="desc">Filter lists, update preference, paused sites and your filters, as a JSON file.</div>
           </div>
           <button id="exportBtn" type="button">Export</button>
           <button id="importBtn" type="button">Import…</button>

@@ -12,6 +12,7 @@
     "alarms",
     "scripting",
     "offscreen",
+    "contextMenus",
     "tabs"
   ],
   "host_permissions": ["<all_urls>"],
