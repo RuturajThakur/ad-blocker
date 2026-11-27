@@ -406,6 +406,9 @@ async function handleMessage(raw: unknown): Promise<Response> {
     case 'popup:resume-all':
       await clearAllPauses();
       return popupGetState();
+    case 'options:refresh-now':
+      await runRefresh();
+      return popupGetState();
     default: {
       // Exhaustive-check — if `Message` grows a new variant and this
       // switch isn't updated, TS refuses to compile.

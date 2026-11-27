@@ -1,27 +1,33 @@
-// Popup entry — small UI surface, but does several things:
-//   1. Reads state from the SW (enabled, count, host, paused-on-host).
-//   2. Lets the user pause/unpause the current site with a single click.
-//   3. Lets the user clear all paused sites in one go ("Resume everywhere").
+// Popup entry. Reads state from the SW, renders it, and lets the user pause
+// / resume the current site or resume everywhere.
 //
 // Everything that mutates state goes through the SW — the popup never
 // touches DNR or storage directly. Centralizing writes there avoids the
 // classic two-writer race when the user rapid-clicks the pause button.
+//
+// Visual state lives on `body[data-state]` so the CSS owns presentation:
+//   loading — waiting for the SW (skeleton)
+//   active  — blocking on this site
+//   paused  — the user paused this site
+//   off     — every filter list is disabled in settings
+//   na      — page we can't act on (chrome://, localhost, IP, error)
 
 import type { Message, Response } from '../shared/messages.js';
 
-const statusEl = document.getElementById('status');
-const countEl = document.getElementById('count');
-const hostEl = document.getElementById('host');
-const pauseBtn = document.getElementById('pause') as HTMLButtonElement | null;
-const resumeAllEl = document.getElementById('resume-all') as HTMLAnchorElement | null;
-const pausedCountEl = document.getElementById('paused-count');
+type ViewState = 'loading' | 'active' | 'paused' | 'off' | 'na';
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+const statusEl = $('status');
+const countEl = $('count');
+const hostEl = $('host');
+const noteEl = $('note');
+const pauseBtn = $<HTMLButtonElement>('pause');
+const resumeAllBtn = $<HTMLButtonElement>('resume-all');
+const pausedCountEl = $('paused-count');
 
 /**
- * Send a message to the SW and resolve with its response. We wrap
- * `chrome.runtime.sendMessage` because its callback-flavored signature
- * doesn't return a useful promise on Chrome < 99 and the polyfilled
- * promise variant swallows lastError. Doing the wrap by hand once means
- * every caller has the same error semantics.
+ * Send a message to the SW and resolve with its response. Wrapped by hand
+ * so every caller gets the same error semantics (lastError → ok:false).
  */
 function send(msg: Message): Promise<Response> {
   return new Promise((resolve) => {
@@ -35,79 +41,96 @@ function send(msg: Message): Promise<Response> {
   });
 }
 
+function setState(state: ViewState): void {
+  document.body.dataset.state = state;
+}
+
 /**
- * Render the popup state. Called once on load and again after every
- * mutation. Keeping the view-update in one place means a partial render
- * (e.g. someone forgetting to update the host label after a toggle) is
+ * Render the popup state. Called once on load and after every mutation;
+ * keeping the whole view update in one place makes partial renders
  * impossible by construction.
  */
 function render(resp: Response): void {
   if (!resp.ok) {
-    if (statusEl) statusEl.textContent = 'unavailable';
-    if (pauseBtn) pauseBtn.hidden = true;
-    if (resumeAllEl) resumeAllEl.hidden = true;
+    setState('na');
+    hostEl.textContent = 'Unavailable';
+    statusEl.textContent = 'Could not reach the extension';
+    pauseBtn.hidden = true;
+    resumeAllBtn.hidden = true;
     return;
   }
 
-  // The "enabled" line reads "paused" if the user has *globally* turned
-  // both lists off. Per-site pauses don't flip this — that's a different
-  // semantic, surfaced in the pause button label.
-  if (statusEl) statusEl.textContent = resp.enabled ? 'enabled' : 'paused';
-  if (countEl) countEl.textContent = String(resp.blockedCount ?? 0);
-  if (hostEl) hostEl.textContent = resp.currentHost ?? '—';
+  const host = resp.currentHost;
+  hostEl.textContent = host ?? 'This page';
+  hostEl.title = host ?? '';
+  countEl.textContent = resp.blockedCount.toLocaleString();
 
-  if (pauseBtn) {
-    if (!resp.currentHost) {
-      // No usable host (chrome:// page, localhost, IP). Hide the button
-      // — pausing a hostless URL has no meaningful semantic.
-      pauseBtn.hidden = true;
-    } else {
-      pauseBtn.hidden = false;
-      pauseBtn.textContent = resp.pausedOnCurrentHost
-        ? `Resume on ${resp.currentHost}`
-        : `Pause on ${resp.currentHost}`;
-      pauseBtn.dataset.host = resp.currentHost;
-    }
+  let state: ViewState;
+  if (!resp.enabled) {
+    state = 'off';
+    statusEl.textContent = 'All filter lists are off';
+  } else if (!host) {
+    state = 'na';
+    statusEl.textContent = 'Not active on this page';
+  } else if (resp.pausedOnCurrentHost) {
+    state = 'paused';
+    statusEl.textContent = 'Paused on this site';
+  } else {
+    state = 'active';
+    statusEl.textContent = 'Protection on';
+  }
+  setState(state);
+
+  // Hide the pause button when there's no usable host — pausing a hostless
+  // URL has no meaningful semantic.
+  pauseBtn.hidden = !host || !resp.enabled;
+  if (host) {
+    pauseBtn.textContent = resp.pausedOnCurrentHost ? 'Resume on this site' : 'Pause on this site';
+    pauseBtn.dataset.host = host;
   }
 
-  if (resumeAllEl && pausedCountEl) {
-    const n = resp.pausedHosts.length;
-    resumeAllEl.hidden = n === 0;
-    pausedCountEl.textContent = String(n);
-  }
+  const n = resp.pausedHosts.length;
+  resumeAllBtn.hidden = n === 0;
+  pausedCountEl.textContent = String(n);
 }
 
-pauseBtn?.addEventListener('click', async () => {
-  const host = pauseBtn.dataset.host;
-  if (!host) return;
-  // Disable while in flight to prevent rapid double-clicks from racing
-  // each other through the SW. The render() call after the response will
-  // re-enable (button will redraw with new label and `hidden = false`).
+/**
+ * Apply a mutation, re-render, then reload the active tab so the user sees
+ * the new policy immediately (the current page was loaded under the old
+ * one). The note tells them why the page is reloading.
+ */
+async function mutate(msg: Message): Promise<void> {
   pauseBtn.disabled = true;
-  const resp = await send({ type: 'popup:toggle-pause', host });
+  resumeAllBtn.disabled = true;
+  const resp = await send(msg);
   pauseBtn.disabled = false;
+  resumeAllBtn.disabled = false;
   render(resp);
-  // Auto-reload the active tab so the user immediately sees the new
-  // state. Without this, the page they're looking at has already been
-  // blocked/allowed under the old policy; only future navigations would
-  // see the change. Mainstream ad blockers (AdGuard, AdBlock) follow this
-  // pattern; uBO does not but uses a "needs reload" badge instead — for
-  // a v0 with no badge yet, auto-reload is the clearer signal.
+  if (!resp.ok) {
+    noteEl.textContent = 'Something went wrong — try again.';
+    return;
+  }
+  noteEl.textContent = 'Reloading page…';
   await reloadActiveTab();
+}
+
+pauseBtn.addEventListener('click', () => {
+  const host = pauseBtn.dataset.host;
+  if (host) void mutate({ type: 'popup:toggle-pause', host });
 });
 
-resumeAllEl?.addEventListener('click', async (e) => {
-  e.preventDefault();
-  const resp = await send({ type: 'popup:resume-all' });
-  render(resp);
-  await reloadActiveTab();
+resumeAllBtn.addEventListener('click', () => {
+  void mutate({ type: 'popup:resume-all' });
+});
+
+$('settings').addEventListener('click', () => {
+  void chrome.runtime.openOptionsPage();
+  window.close();
 });
 
 /**
- * Reload the currently-active tab. Failures are non-fatal — the popup
- * still updated, the user just won't see the effect until they reload
- * manually. Most common reason to fail: the active tab is a chrome://
- * URL we can't reload.
+ * Reload the active tab. Failures are non-fatal — most commonly the tab is
+ * a chrome:// URL we can't reload.
  */
 async function reloadActiveTab(): Promise<void> {
   try {

@@ -1,85 +1,143 @@
-// Options page entry. Persists per-ruleset enable/disable state and the
+// Options page entry. Persists per-source enable state and the
 // auto-refresh preference to `chrome.storage.sync`; the SW watches for
-// storage changes and reconciles DNR + alarm state accordingly.
+// storage changes and reconciles DNR, cosmetics and the alarm.
 //
-// We don't call `chrome.declarativeNetRequest.updateEnabledRulesets` from
-// here directly because the SW already owns that reconciliation logic —
-// having two writers would race when the user rapid-clicks checkboxes.
-// Same principle for the alarm: the SW recreates / clears the alarm in
-// response to the storage change.
+// Pause-list edits and "Update now" go through SW messages rather than
+// writing storage here — the SW owns those writes (see popup/index.ts for
+// the two-writer race this avoids).
 
 import {
   AUTO_REFRESH_DEFAULT,
   AUTO_REFRESH_KEY,
   COSMETIC_LAST_REFRESHED_KEY,
+  PAUSED_HOSTS_KEY,
+  SOURCE_DEFAULTS,
   SOURCE_IDS,
+  type Message,
+  type Response,
 } from '../shared/messages.js';
+import { readPausedHosts } from '../shared/prefs.js';
 
-async function loadFilterListToggles(): Promise<void> {
-  // Spread the readonly tuple because `chrome.storage.sync.get` wants
-  // `string[]`. See sw/index.ts for the same pattern.
-  //
-  // Checkboxes are keyed by *source* id (`easylist`, `easyprivacy`), not
-  // by the underlying chunk ids the manifest declares. The SW expands
-  // source prefs into chunks when it reconciles with Chrome's DNR set.
-  const stored = await chrome.storage.sync.get([...SOURCE_IDS]);
-  for (const id of SOURCE_IDS) {
-    const el = document.getElementById(id) as HTMLInputElement | null;
-    if (!el) continue;
-    // Default the checkbox to its HTML `checked` attribute when we have no
-    // stored value — that way first-install users see both enabled (the
-    // manifest default) without a flicker.
-    if (typeof stored[id] === 'boolean') el.checked = stored[id] as boolean;
-    el.addEventListener('change', () => {
-      void chrome.storage.sync.set({ [id]: el.checked });
-    });
-  }
+const toastEl = document.getElementById('toast') as HTMLElement;
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Brief confirmation at the bottom of the page. */
+function toast(text: string): void {
+  toastEl.textContent = text;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
 }
 
-async function loadAutoRefreshToggle(): Promise<void> {
-  const el = document.getElementById(
-    AUTO_REFRESH_KEY,
-  ) as HTMLInputElement | null;
-  if (!el) return;
-  const stored = await chrome.storage.sync.get([AUTO_REFRESH_KEY]);
-  el.checked =
-    typeof stored[AUTO_REFRESH_KEY] === 'boolean'
-      ? (stored[AUTO_REFRESH_KEY] as boolean)
-      : AUTO_REFRESH_DEFAULT;
-  el.addEventListener('change', () => {
-    void chrome.storage.sync.set({ [AUTO_REFRESH_KEY]: el.checked });
+function send(msg: Message): Promise<Response> {
+  return new Promise((resolve) => {
+    chrome.runtime.sendMessage(msg, (raw: unknown) => {
+      if (chrome.runtime.lastError || !raw) {
+        resolve({ ok: false, error: chrome.runtime.lastError?.message ?? 'no response' });
+        return;
+      }
+      resolve(raw as Response);
+    });
   });
 }
 
-/**
- * Render the most-recent successful refresh timestamp from storage. Hides
- * the line entirely on never-refreshed installs (no point reading
- * "Last refreshed: never" — the bundled lists ARE recent at install time).
- */
-async function renderLastRefreshed(): Promise<void> {
-  const el = document.getElementById('lastRefreshed') as HTMLElement | null;
+/** Bind a checkbox to a boolean `chrome.storage.sync` key. */
+async function bindToggle(id: string, fallback: boolean): Promise<void> {
+  const el = document.getElementById(id) as HTMLInputElement | null;
   if (!el) return;
-  const stored = await chrome.storage.local.get([COSMETIC_LAST_REFRESHED_KEY]);
-  const iso = stored[COSMETIC_LAST_REFRESHED_KEY];
-  if (typeof iso !== 'string') {
-    el.textContent = '';
-    return;
-  }
-  // Locale-aware rendering. The stored ISO is UTC; the user sees their
-  // own zone — that's the format they expect from "last refreshed at" UI.
-  const ts = new Date(iso);
-  if (Number.isNaN(ts.getTime())) {
-    // Storage somehow holds a non-ISO string. Don't crash; just hide.
-    el.textContent = '';
-    return;
-  }
-  el.textContent = `Last refreshed: ${ts.toLocaleString()}`;
+  const stored = await chrome.storage.sync.get([id]);
+  el.checked = typeof stored[id] === 'boolean' ? (stored[id] as boolean) : fallback;
+  el.addEventListener('change', async () => {
+    try {
+      await chrome.storage.sync.set({ [id]: el.checked });
+      toast('Saved');
+    } catch (err) {
+      el.checked = !el.checked;
+      toast('Could not save — try again');
+      console.warn('[options] save failed', err);
+    }
+  });
 }
 
+async function readLastRefreshed(): Promise<string | null> {
+  const stored = await chrome.storage.local.get([COSMETIC_LAST_REFRESHED_KEY]);
+  const iso = stored[COSMETIC_LAST_REFRESHED_KEY];
+  return typeof iso === 'string' ? iso : null;
+}
+
+/** "Last updated" line. Never-refreshed installs use the bundled lists,
+ *  which were current at build time, so say that instead of "never". */
+async function renderLastRefreshed(): Promise<void> {
+  const el = document.getElementById('lastRefreshed');
+  if (!el) return;
+  const iso = await readLastRefreshed();
+  const ts = iso ? new Date(iso) : null;
+  el.textContent =
+    ts && !Number.isNaN(ts.getTime())
+      ? `Last updated ${ts.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
+      : 'Using the lists bundled with this version.';
+}
+
+function setupRefreshNow(): void {
+  const btn = document.getElementById('refreshNow') as HTMLButtonElement | null;
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    const before = await readLastRefreshed();
+    btn.disabled = true;
+    btn.textContent = 'Updating…';
+    const resp = await send({ type: 'options:refresh-now' });
+    btn.disabled = false;
+    btn.textContent = 'Update now';
+    const after = await readLastRefreshed();
+    await renderLastRefreshed();
+    // The SW only bumps the timestamp when at least one list refreshed.
+    toast(resp.ok && after !== before ? 'Lists updated' : 'Update failed — check your connection');
+  });
+}
+
+async function renderPausedSites(): Promise<void> {
+  const list = document.getElementById('pausedList');
+  const empty = document.getElementById('pausedEmpty');
+  if (!list || !empty) return;
+  const hosts = await readPausedHosts().catch(() => [] as string[]);
+  list.replaceChildren(
+    ...hosts.map((host) => {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.className = 'host';
+      name.textContent = host;
+      name.title = host;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Resume';
+      btn.setAttribute('aria-label', `Resume blocking on ${host}`);
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        const resp = await send({ type: 'popup:toggle-pause', host });
+        toast(resp.ok ? `Resumed on ${host}` : 'Could not resume — try again');
+        // storage.onChanged re-renders the list.
+        btn.disabled = false;
+      });
+      li.append(name, btn);
+      return li;
+    }),
+  );
+  empty.hidden = hosts.length > 0;
+}
+
+// Keep the page live if the popup (or another options tab) changes state.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  if (PAUSED_HOSTS_KEY in changes) void renderPausedSites();
+  if (COSMETIC_LAST_REFRESHED_KEY in changes) void renderLastRefreshed();
+});
+
+setupRefreshNow();
 void Promise.all([
-  loadFilterListToggles(),
-  loadAutoRefreshToggle(),
+  ...SOURCE_IDS.map((id) => bindToggle(id, SOURCE_DEFAULTS[id])),
+  bindToggle(AUTO_REFRESH_KEY, AUTO_REFRESH_DEFAULT),
   renderLastRefreshed(),
+  renderPausedSites(),
 ]);
 
 export {};

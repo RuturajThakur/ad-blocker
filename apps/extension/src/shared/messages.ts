@@ -17,7 +17,11 @@ export type Message =
    *  the popup hides the button when it can't derive one. */
   | { type: 'popup:toggle-pause'; host: string }
   /** Clear all paused hosts. "Resume everywhere" affordance. */
-  | { type: 'popup:resume-all' };
+  | { type: 'popup:resume-all' }
+  /** Options page "Update now": run a cosmetic refresh pass immediately
+   *  and reply once it finishes (success is visible via the
+   *  `COSMETIC_LAST_REFRESHED_KEY` timestamp). */
+  | { type: 'options:refresh-now' };
 
 /** Content script → SW. Sent once per frame at document_start; the SW
  *  resolves the frame's cosmetic selectors and injects them with

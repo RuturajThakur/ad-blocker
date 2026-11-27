@@ -3,34 +3,173 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Ad Blocker — Options</title>
+    <title>Ad Blocker Settings</title>
     <style>
-      :root { color-scheme: light dark; }
-      body { font: 14px/1.5 system-ui, sans-serif; max-width: 720px; margin: 32px auto; padding: 0 16px; }
-      h1 { font-size: 20px; }
-      section { margin-top: 24px; }
-      label { display: block; margin: 6px 0; }
-      .muted { opacity: 0.65; font-size: 12px; }
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f7f9;
+        --surface: #ffffff;
+        --border: #e1e3e8;
+        --text: #1b1d22;
+        --muted: #5f6470;
+        --accent: #d93025;
+        --on: #1e8e3e;
+        --focus: #3578e5;
+        --radius: 12px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #17181b;
+          --surface: #222328;
+          --border: #34373e;
+          --text: #eceef2;
+          --muted: #a3a8b3;
+          --accent: #f26b5f;
+          --on: #5bb974;
+          --focus: #7aa7f5;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      .wrap { max-width: 680px; margin: 0 auto; padding: 32px 16px 64px; }
+      header { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; }
+      header img { width: 32px; height: 32px; }
+      h1 { margin: 0; font-size: 22px; }
+      h2 { margin: 28px 0 10px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+      .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+      .row { display: flex; align-items: center; gap: 16px; padding: 14px 16px; }
+      .row + .row { border-top: 1px solid var(--border); }
+      .row .text { flex: 1; min-width: 0; }
+      .row .title { font-weight: 600; }
+      .row .desc { color: var(--muted); font-size: 13px; }
+      .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--bg); color: var(--muted); border: 1px solid var(--border); vertical-align: 1px; }
+
+      /* Toggle switch built on a real checkbox (keyboard + screen reader). */
+      .switch { position: relative; flex: none; width: 40px; height: 24px; }
+      .switch input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+      .switch .track { position: absolute; inset: 0; border-radius: 999px; background: var(--border); transition: background 0.15s; pointer-events: none; }
+      .switch .track::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.3); transition: transform 0.15s; }
+      .switch input:checked + .track { background: var(--on); }
+      .switch input:checked + .track::after { transform: translateX(16px); }
+      .switch input:focus-visible + .track { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+      button {
+        flex: none;
+        padding: 6px 12px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      button:hover { background: var(--bg); }
+      button:disabled { opacity: 0.55; cursor: progress; }
+      :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+      details { color: var(--muted); font-size: 13px; }
+      details summary { cursor: pointer; }
+
+      .sites { list-style: none; margin: 0; padding: 0; }
+      .sites li { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
+      .sites li + li { border-top: 1px solid var(--border); }
+      .sites .host { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, 'Cascadia Mono', monospace; font-size: 13px; }
+      .empty { padding: 14px 16px; color: var(--muted); }
+
+      .toast {
+        position: fixed;
+        left: 50%;
+        bottom: 24px;
+        transform: translate(-50%, 16px);
+        padding: 8px 14px;
+        border-radius: 8px;
+        background: var(--text);
+        color: var(--bg);
+        font-size: 13px;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.15s, transform 0.15s;
+      }
+      .toast.show { opacity: 1; transform: translate(-50%, 0); }
+      @media (prefers-reduced-motion: reduce) {
+        .switch .track, .switch .track::after, .toast { transition: none; }
+      }
+      [hidden] { display: none !important; }
     </style>
   </head>
   <body>
-    <h1>Ad Blocker — Options</h1>
-    <section>
+    <div class="wrap">
+      <header>
+        <img src="/icons/icon-48.png" alt="" />
+        <h1>Ad Blocker Settings</h1>
+      </header>
+
       <h2>Filter lists</h2>
-      <label><input type="checkbox" id="easylist" checked /> EasyList <span class="muted">— ad blocking (default on)</span></label>
-      <label><input type="checkbox" id="easyprivacy" checked /> EasyPrivacy <span class="muted">— tracker blocking (default on)</span></label>
-      <label><input type="checkbox" id="easylist-cookie" /> EasyList Cookie <span class="muted">— cookie banners (off by default; can break some sign-in flows)</span></label>
-      <label><input type="checkbox" id="easylist-annoyances" /> EasyList Annoyances <span class="muted">— overlays, newsletter pop-ups, anti-adblock walls (off by default)</span></label>
-    </section>
-    <section>
+      <div class="card">
+        <div class="row">
+          <div class="text">
+            <label class="title" for="easylist">EasyList</label>
+            <div class="desc">Blocks ads.</div>
+          </div>
+          <span class="switch"><input type="checkbox" id="easylist" checked /><span class="track"></span></span>
+        </div>
+        <div class="row">
+          <div class="text">
+            <label class="title" for="easyprivacy">EasyPrivacy</label>
+            <div class="desc">Blocks trackers and analytics.</div>
+          </div>
+          <span class="switch"><input type="checkbox" id="easyprivacy" checked /><span class="track"></span></span>
+        </div>
+        <div class="row">
+          <div class="text">
+            <label class="title" for="easylist-cookie">Cookie banners</label><span class="tag">May break sites</span>
+            <div class="desc">Hides cookie-consent pop-ups. Can interfere with some sign-in flows.</div>
+          </div>
+          <span class="switch"><input type="checkbox" id="easylist-cookie" /><span class="track"></span></span>
+        </div>
+        <div class="row">
+          <div class="text">
+            <label class="title" for="easylist-annoyances">Annoyances</label><span class="tag">May break sites</span>
+            <div class="desc">Hides overlays, newsletter pop-ups and anti-adblock walls.</div>
+          </div>
+          <span class="switch"><input type="checkbox" id="easylist-annoyances" /><span class="track"></span></span>
+        </div>
+      </div>
+
       <h2>Updates</h2>
-      <label>
-        <input type="checkbox" id="autoRefresh" checked />
-        Auto-refresh filter lists weekly
-        <span class="muted">— fetches the latest cosmetic rules from upstream once a week. Network blocking rules are bundled with the extension and only change when you install an update.</span>
-      </label>
-      <p id="lastRefreshed" class="muted"></p>
-    </section>
+      <div class="card">
+        <div class="row">
+          <div class="text">
+            <label class="title" for="autoRefresh">Update lists weekly</label>
+            <div class="desc" id="lastRefreshed">Using the lists bundled with this version.</div>
+          </div>
+          <span class="switch"><input type="checkbox" id="autoRefresh" checked /><span class="track"></span></span>
+        </div>
+        <div class="row">
+          <div class="text">
+            <details>
+              <summary>What gets updated?</summary>
+              Element-hiding rules are downloaded from the list maintainers. Network
+              blocking rules are bundled with the extension and change only when the
+              extension itself updates.
+            </details>
+          </div>
+          <button id="refreshNow" type="button">Update now</button>
+        </div>
+      </div>
+
+      <h2>Paused sites</h2>
+      <div class="card">
+        <ul id="pausedList" class="sites"></ul>
+        <div id="pausedEmpty" class="empty">No paused sites. Pause a site from the toolbar popup.</div>
+      </div>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script type="module" src="./index.ts"></script>
   </body>
 </html>
