@@ -16,6 +16,7 @@ describe('settings backup', () => {
       autoRefresh: false,
       pausedHosts: ['example.com'],
       userRules: [{ host: 'example.com', selector: '.promo', createdAt: '2026-01-01T00:00:00.000Z' }],
+      customFilters: '||ads.example^',
       now: new Date('2026-01-01T00:00:00Z'),
     });
     expect(backup.exportedAt).toBe('2026-01-01T00:00:00.000Z');
@@ -23,6 +24,7 @@ describe('settings backup', () => {
       sync: { ...lists, autoRefresh: false },
       pausedHosts: ['example.com'],
       userRules: [{ host: 'example.com', selector: '.promo', createdAt: '2026-01-01T00:00:00.000Z' }],
+      customFilters: '||ads.example^',
     });
   });
 
@@ -35,13 +37,14 @@ describe('settings backup', () => {
         pausedHosts: ['a.com', 42, null],
       }),
     );
-    expect(parsed).toEqual({ sync: { easyprivacy: true }, pausedHosts: ['a.com'], userRules: null });
+    expect(parsed).toEqual({ sync: { easyprivacy: true }, pausedHosts: ['a.com'], userRules: null, customFilters: null });
   });
 
   it('leaves paused hosts and user rules untouched when absent (older backups)', () => {
     const parsed = parseBackup(JSON.stringify({ format: BACKUP_FORMAT, version: 1 }));
     expect(parsed.pausedHosts).toBeNull();
     expect(parsed.userRules).toBeNull();
+    expect(parsed.customFilters).toBeNull();
   });
 
   it('rejects files that are not our backups', () => {

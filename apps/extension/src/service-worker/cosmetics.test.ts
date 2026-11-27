@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   collectSelectors,
+  composeHideCss,
   dropSelectors,
   frameHostname,
   isCosmeticBundle,
@@ -68,5 +69,54 @@ describe('frameHostname()', () => {
   it('returns empty string when nothing has a hostname', () => {
     expect(frameHostname({ origin: 'null', url: 'about:blank' })).toBe('');
     expect(frameHostname({})).toBe('');
+  });
+});
+
+describe('composeHideCss()', () => {
+  const custom = {
+    generic_hide: ['.everywhere'],
+    domain_hide: { 'example.com': ['.custom-hide'] },
+    domain_exceptions: { 'example.com': ['.list-ad'] },
+  };
+
+  it('lets a custom site exception un-hide a list selector on that site only', () => {
+    const onSite = composeHideCss({
+      listHide: ['.list-ad', '.other-ad'],
+      pickerSelectors: [],
+      custom,
+      hostname: 'www.example.com',
+    });
+    expect(onSite).not.toContain('.list-ad');
+    expect(onSite).toContain('.other-ad');
+    expect(onSite).toContain('.custom-hide');
+    expect(onSite).toContain('.everywhere');
+
+    const elsewhere = composeHideCss({
+      listHide: ['.list-ad'],
+      pickerSelectors: [],
+      custom,
+      hostname: 'news.site',
+    });
+    expect(elsewhere).toContain('.list-ad');
+    expect(elsewhere).not.toContain('.custom-hide');
+  });
+
+  it('gives each user selector its own rule and skips ones the list already hides', () => {
+    const css = composeHideCss({
+      listHide: ['.dup'],
+      pickerSelectors: ['.dup', '#picked', 'div[bad'],
+      custom: null,
+      hostname: 'a.com',
+    });
+    const rules = css.split('\n').filter((l) => l.includes('{'));
+    // One list rule + one rule per remaining user selector.
+    expect(rules).toHaveLength(3);
+    expect(css.match(/\.dup/g)).toHaveLength(1);
+  });
+
+  it('returns empty CSS when nothing applies', () => {
+    expect(
+      composeHideCss({ listHide: [], pickerSelectors: [], custom: null, hostname: 'a.com' }),
+    ).toBe('');
   });
 });

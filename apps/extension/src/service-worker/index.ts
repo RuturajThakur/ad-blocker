@@ -59,7 +59,7 @@ import {
 import {
   applyCosmetics,
   invalidateCosmetics,
-  invalidateUserRules,
+  invalidateUserCosmetics,
   warmCosmetics,
 } from './cosmetics.js';
 import {
@@ -71,6 +71,8 @@ import {
   startPicker,
 } from './picker.js';
 import { USER_RULES_KEY } from '../shared/user-rules.js';
+import { CUSTOM_COSMETIC_KEY } from '../shared/custom-filters.js';
+import { saveAndApplyCustomFilters } from './custom-filters.js';
 import { runRefresh, setupRefreshAlarm } from './refresh.js';
 
 /**
@@ -274,6 +276,11 @@ chrome.runtime.onInstalled.addListener((details) => {
   // merged bundle was built from the old ones.
   invalidateCosmetics();
   warmCosmetics();
+  // Re-compile custom rules after install/update: a newer compiler may
+  // emit different rules for the same text. No-op when there are none.
+  void saveAndApplyCustomFilters().catch((err: unknown) =>
+    console.warn('[sw] custom filters re-apply failed', err),
+  );
   void setupPickerMenu().catch((err: unknown) =>
     console.warn('[sw] context menu setup failed', err),
   );
@@ -382,7 +389,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (Object.keys(changes).some((k) => k.startsWith(COSMETIC_STORAGE_PREFIX))) {
       scheduleCosmeticRebuild();
     }
-    if (USER_RULES_KEY in changes) invalidateUserRules();
+    if (USER_RULES_KEY in changes || CUSTOM_COSMETIC_KEY in changes) {
+      invalidateUserCosmetics();
+    }
   }
 });
 
@@ -476,6 +485,12 @@ async function handleMessage(raw: unknown): Promise<Response> {
         return { ok: false, error: 'set-user-rules requires a rules array' };
       }
       await replaceRules(msg.rules);
+      return popupGetState();
+    case 'options:save-custom-filters':
+      if (typeof msg.text !== 'string') {
+        return { ok: false, error: 'save-custom-filters requires text' };
+      }
+      await saveAndApplyCustomFilters(msg.text);
       return popupGetState();
     case 'options:set-paused-hosts': {
       if (!Array.isArray(msg.hosts)) {

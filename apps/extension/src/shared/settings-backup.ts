@@ -20,6 +20,8 @@ export interface SettingsBackup {
   /** Element-hiding rules from the picker ("My filters"). Optional so
    *  backups from before the picker still import. */
   userRules?: UserRule[];
+  /** Custom rules text ("My filters" → Custom rules). Optional, as above. */
+  customFilters?: string;
 }
 
 /** What an import should apply. `sync` is written to chrome.storage.sync;
@@ -29,6 +31,8 @@ export interface ParsedBackup {
   pausedHosts: string[] | null;
   /** Raw rule entries; the SW sanitizes them. `null` = leave untouched. */
   userRules: unknown[] | null;
+  /** Custom rules text; `null` = leave untouched. */
+  customFilters: string | null;
 }
 
 export function buildBackup(input: {
@@ -36,6 +40,7 @@ export function buildBackup(input: {
   autoRefresh: boolean;
   pausedHosts: string[];
   userRules?: UserRule[];
+  customFilters?: string;
   now?: Date;
 }): SettingsBackup {
   return {
@@ -46,6 +51,7 @@ export function buildBackup(input: {
     autoRefresh: input.autoRefresh,
     pausedHosts: [...input.pausedHosts],
     userRules: [...(input.userRules ?? [])],
+    customFilters: input.customFilters ?? '',
   };
 }
 
@@ -80,5 +86,7 @@ export function parseBackup(text: string): ParsedBackup {
 
   const userRules = Array.isArray(obj.userRules) ? (obj.userRules as unknown[]) : null;
 
-  return { sync, pausedHosts, userRules };
+  const customFilters = typeof obj.customFilters === 'string' ? obj.customFilters : null;
+
+  return { sync, pausedHosts, userRules, customFilters };
 }

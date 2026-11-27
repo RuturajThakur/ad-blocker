@@ -22,6 +22,13 @@ import {
 import { readPausedHosts, readSourcePrefs } from '../shared/prefs.js';
 import { buildBackup, parseBackup } from '../shared/settings-backup.js';
 import { USER_RULES_KEY, readUserRules, type UserRule } from '../shared/user-rules.js';
+import {
+  CUSTOM_FILTERS_KEY,
+  CUSTOM_STATUS_KEY,
+  MAX_CUSTOM_FILTERS_CHARS,
+  MAX_CUSTOM_NETWORK_RULES,
+  type CustomFiltersStatus,
+} from '../shared/custom-filters.js';
 
 const toastEl = document.getElementById('toast') as HTMLElement;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -162,11 +169,12 @@ async function renderPausedSites(): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function exportSettings(): Promise<void> {
-  const [lists, sync, pausedHosts, userRules] = await Promise.all([
+  const [lists, sync, pausedHosts, userRules, local] = await Promise.all([
     readSourcePrefs(),
     chrome.storage.sync.get([AUTO_REFRESH_KEY]),
     readPausedHosts().catch(() => [] as string[]),
     readUserRules().catch(() => [] as UserRule[]),
+    chrome.storage.local.get([CUSTOM_FILTERS_KEY]),
   ]);
   const backup = buildBackup({
     lists,
@@ -176,6 +184,8 @@ async function exportSettings(): Promise<void> {
         : AUTO_REFRESH_DEFAULT,
     pausedHosts,
     userRules,
+    customFilters:
+      typeof local[CUSTOM_FILTERS_KEY] === 'string' ? (local[CUSTOM_FILTERS_KEY] as string) : '',
   });
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -199,6 +209,10 @@ async function importSettings(file: File): Promise<void> {
     if (parsed.userRules) {
       const resp = await send({ type: 'options:set-user-rules', rules: parsed.userRules });
       if (!resp.ok) throw new Error('Could not restore your filters.');
+    }
+    if (parsed.customFilters !== null) {
+      const resp = await send({ type: 'options:save-custom-filters', text: parsed.customFilters });
+      if (!resp.ok) throw new Error('Could not restore your custom rules.');
     }
     toast('Settings imported');
   } catch (err) {
@@ -273,6 +287,103 @@ async function renderUserRules(): Promise<void> {
   empty.hidden = rules.length > 0;
 }
 
+// ---------------------------------------------------------------------------
+// Custom rules editor.
+// ---------------------------------------------------------------------------
+
+const customEl = document.getElementById('customFilters') as HTMLTextAreaElement | null;
+const saveCustomBtn = document.getElementById('saveCustom') as HTMLButtonElement | null;
+const customStatusEl = document.getElementById('customStatus');
+const customNotesEl = document.getElementById('customNotes');
+/** Text as last saved, to know whether the editor has unsaved edits. */
+let savedCustomText = '';
+
+function plural(n: number, word: string): string {
+  return `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+}
+
+function renderCustomStatus(status: CustomFiltersStatus | null): void {
+  if (!customStatusEl || !customNotesEl) return;
+  customStatusEl.classList.toggle('error', Boolean(status?.error));
+  if (!status) {
+    customStatusEl.textContent = '';
+  } else if (status.error) {
+    customStatusEl.textContent = `Not applied: ${status.error}`;
+  } else if (status.networkRules + status.cosmeticRules === 0) {
+    customStatusEl.textContent = savedCustomText.trim() ? 'No usable rules found.' : '';
+  } else {
+    let text = `Active: ${plural(status.networkRules, 'network rule')}, ${plural(status.cosmeticRules, 'element rule')}`;
+    if (status.truncated > 0) {
+      text += ` · ${plural(status.truncated, 'network rule')} over the ${MAX_CUSTOM_NETWORK_RULES.toLocaleString()} limit skipped`;
+    }
+    customStatusEl.textContent = text;
+  }
+  const notes = status?.error ? [] : (status?.diagnostics ?? []);
+  customNotesEl.replaceChildren(
+    ...notes.slice(0, 50).map((d) => {
+      const li = document.createElement('li');
+      li.textContent = `Line ${d.line}: ${d.message}`;
+      return li;
+    }),
+  );
+  if (notes.length > 50) {
+    const li = document.createElement('li');
+    li.textContent = `…and ${notes.length - 50} more`;
+    customNotesEl.append(li);
+  }
+  customNotesEl.hidden = notes.length === 0;
+}
+
+function updateDirtyState(): void {
+  if (!customEl || !saveCustomBtn) return;
+  const dirty = customEl.value !== savedCustomText;
+  saveCustomBtn.disabled = !dirty;
+  if (dirty && customStatusEl) {
+    customStatusEl.classList.remove('error');
+    customStatusEl.textContent = 'Unsaved changes';
+  }
+}
+
+async function loadCustomFilters(): Promise<void> {
+  if (!customEl) return;
+  customEl.maxLength = MAX_CUSTOM_FILTERS_CHARS;
+  const stored = await chrome.storage.local.get([CUSTOM_FILTERS_KEY, CUSTOM_STATUS_KEY]);
+  savedCustomText = typeof stored[CUSTOM_FILTERS_KEY] === 'string' ? (stored[CUSTOM_FILTERS_KEY] as string) : '';
+  customEl.value = savedCustomText;
+  renderCustomStatus((stored[CUSTOM_STATUS_KEY] as CustomFiltersStatus | undefined) ?? null);
+  customEl.addEventListener('input', updateDirtyState);
+  // Ctrl/Cmd+S saves, as in any editor.
+  customEl.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      saveCustomBtn?.click();
+    }
+  });
+  window.addEventListener('beforeunload', (e) => {
+    if (customEl.value !== savedCustomText) e.preventDefault();
+  });
+}
+
+saveCustomBtn?.addEventListener('click', async () => {
+  if (!customEl) return;
+  const text = customEl.value;
+  saveCustomBtn.disabled = true;
+  saveCustomBtn.textContent = 'Applying…';
+  const resp = await send({ type: 'options:save-custom-filters', text });
+  saveCustomBtn.textContent = 'Save & apply';
+  if (!resp.ok) {
+    saveCustomBtn.disabled = false;
+    toast(`Could not save: ${resp.error}`);
+    return;
+  }
+  savedCustomText = text;
+  const stored = await chrome.storage.local.get([CUSTOM_STATUS_KEY]);
+  const status = (stored[CUSTOM_STATUS_KEY] as CustomFiltersStatus | undefined) ?? null;
+  renderCustomStatus(status);
+  updateDirtyState();
+  toast(status?.error ? 'Rules not applied — see the message above' : 'Custom rules applied. Reload open tabs to see them.');
+});
+
 // Keep the page live if the popup, an import, or another options tab
 // changes state.
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -288,6 +399,17 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
   if (PAUSED_HOSTS_KEY in changes) void renderPausedSites();
   if (USER_RULES_KEY in changes) void renderUserRules();
+  // An import (or another options tab) replaced the custom rules: refresh
+  // the editor, unless the user has unsaved edits here.
+  if (CUSTOM_FILTERS_KEY in changes && customEl && customEl.value === savedCustomText) {
+    const next = changes[CUSTOM_FILTERS_KEY]?.newValue;
+    savedCustomText = typeof next === 'string' ? next : '';
+    customEl.value = savedCustomText;
+    updateDirtyState();
+  }
+  if (CUSTOM_STATUS_KEY in changes) {
+    renderCustomStatus((changes[CUSTOM_STATUS_KEY]?.newValue as CustomFiltersStatus | undefined) ?? null);
+  }
   if (COSMETIC_LAST_REFRESHED_KEY in changes || COSMETIC_LAST_ATTEMPT_KEY in changes) {
     void renderLastRefreshed();
   }
@@ -302,6 +424,7 @@ void Promise.all([
   renderLastRefreshed(),
   renderPausedSites(),
   renderUserRules(),
+  loadCustomFilters(),
 ]);
 
 export {};

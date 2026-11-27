@@ -30,7 +30,10 @@ export type Message =
   /** Options "My filters": delete one user rule. */
   | { type: 'options:remove-user-rule'; host: string; selector: string }
   /** Settings import: replace all user rules (sanitized by the SW). */
-  | { type: 'options:set-user-rules'; rules: unknown[] };
+  | { type: 'options:set-user-rules'; rules: unknown[] }
+  /** Options "Custom rules": store this filter text, compile, and apply.
+   *  The outcome lands in `CUSTOM_STATUS_KEY` (shared/custom-filters.ts). */
+  | { type: 'options:save-custom-filters'; text: string };
 
 /** Name of the `commands` entry (manifest.json) that toggles pause on the
  *  active tab's site. */

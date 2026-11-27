@@ -81,6 +81,28 @@
       .sites li + li { border-top: 1px solid var(--border); }
       .sites .host { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, 'Cascadia Mono', monospace; font-size: 13px; }
       .empty { padding: 14px 16px; color: var(--muted); }
+      .card.custom { margin-top: 12px; }
+      .editor { padding: 0 16px 14px; display: grid; gap: 8px; }
+      .editor textarea {
+        width: 100%;
+        min-height: 150px;
+        resize: vertical;
+        padding: 10px 12px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--bg);
+        color: var(--text);
+        font: 13px/1.5 ui-monospace, 'Cascadia Mono', monospace;
+        tab-size: 2;
+      }
+      .editor-bar { display: flex; align-items: center; gap: 12px; }
+      .editor-bar .desc { flex: 1; }
+      .editor-bar .desc.error { color: var(--accent); }
+      button.primary-btn { background: var(--on); border-color: var(--on); color: #fff; font-weight: 600; }
+      button.primary-btn:hover:not(:disabled) { filter: brightness(1.08); background: var(--on); }
+      button.primary-btn:disabled { opacity: 0.45; cursor: default; }
+      .notes { margin: 0; padding: 8px 12px 8px 28px; border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 12px; }
+      .notes li + li { margin-top: 2px; }
       .site-group + .site-group { border-top: 1px solid var(--border); }
       .site-group h3 { margin: 0; padding: 12px 16px 4px; font-size: 13px; font-weight: 600; }
       .site-group .sites li + li { border-top: 0; }
@@ -185,12 +207,34 @@
         </div>
       </div>
 
+      <div class="card custom">
+        <div class="row">
+          <div class="text">
+            <label class="title" for="customFilters">Custom rules</label>
+            <div class="desc">
+              Filter-list syntax, same as EasyList: <kbd>||domain^</kbd> blocks requests,
+              <kbd>@@</kbd> allows them, <kbd>site##selector</kbd> hides elements, and
+              <kbd>site#@#selector</kbd> un-hides something a list hides.
+            </div>
+          </div>
+        </div>
+        <div class="editor">
+          <textarea id="customFilters" spellcheck="false" autocomplete="off" rows="8"
+            placeholder="! One rule per line. Lines starting with ! are comments.&#10;||ads.example.com^&#10;@@||mysite.com^$document&#10;example.com##.sticky-banner&#10;##.sponsored-post&#10;example.com#@#.ad"></textarea>
+          <div class="editor-bar">
+            <span id="customStatus" class="desc" role="status"></span>
+            <button id="saveCustom" type="button" class="primary-btn" disabled>Save &amp; apply</button>
+          </div>
+          <ul id="customNotes" class="notes" hidden></ul>
+        </div>
+      </div>
+
       <h2>Backup</h2>
       <div class="card">
         <div class="row">
           <div class="text">
             <div class="title">Export or import settings</div>
-            <div class="desc">Filter lists, update preference, paused sites and your filters, as a JSON file.</div>
+            <div class="desc">Filter lists, update preference, paused sites, your picked elements and custom rules, as a JSON file.</div>
           </div>
           <button id="exportBtn" type="button">Export</button>
           <button id="importBtn" type="button">Import…</button>

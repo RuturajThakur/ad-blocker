@@ -37,6 +37,7 @@ import {
 } from '../shared/messages.js';
 import { isHostPaused, readEnabledSources } from '../shared/prefs.js';
 import { readUserRules, selectorsForHostname, type UserRule } from '../shared/user-rules.js';
+import { CUSTOM_COSMETIC_KEY, selectorsForHost } from '../shared/custom-filters.js';
 
 /** Bump when the persisted merged-bundle shape or validation policy
  *  changes; older persisted copies are then ignored and rebuilt. */
@@ -104,6 +105,42 @@ export function dropSelectors(
 }
 
 /**
+ * Final stylesheet for one hostname:
+ *   - list selectors, minus any the user's custom `site#@#sel` exceptions
+ *     un-hide here (so custom rules can fix list breakage on a site);
+ *   - custom generic + site hides (minus the same exceptions);
+ *   - picker rules.
+ * List selectors are pre-validated and share chunked rules. User-authored
+ * selectors get one rule each, so a single bad one can't take others down
+ * (CSS drops a whole selector list on any invalid entry).
+ */
+export function composeHideCss(input: {
+  listHide: readonly string[];
+  pickerSelectors: readonly string[];
+  custom: CosmeticBundle | null;
+  hostname: string;
+}): string {
+  const { custom, hostname } = input;
+  const exceptions = custom
+    ? selectorsForHost(custom.domain_exceptions, hostname)
+    : new Set<string>();
+  const listHide = exceptions.size > 0
+    ? input.listHide.filter((s) => !exceptions.has(s))
+    : input.listHide;
+  const own = new Set<string>(input.pickerSelectors);
+  if (custom) {
+    for (const s of custom.generic_hide) own.add(s);
+    for (const s of selectorsForHost(custom.domain_hide, hostname)) own.add(s);
+  }
+  for (const s of exceptions) own.delete(s);
+  for (const s of listHide) own.delete(s); // already covered by the list rules
+  const parts: string[] = [];
+  if (listHide.length > 0) parts.push(buildHideCss(listHide));
+  for (const s of own) parts.push(buildHideCss([s]));
+  return parts.join('\n');
+}
+
+/**
  * Hostname to match cosmetic rules against for the sending frame. Prefers
  * `sender.origin` because about:blank / srcdoc frames report their
  * *inherited* origin there while `sender.url` is just `about:blank`.
@@ -141,11 +178,34 @@ let cssEpoch = 0;
  *  from the list bundle so adding one doesn't force a full list rebuild. */
 let userRulesPromise: Promise<UserRule[]> | null = null;
 
-/** Drop cached user rules (and CSS built from them) after they change. */
-export function invalidateUserRules(): void {
+/** Compiled custom-rule cosmetic bundle ("Custom rules"), cached likewise. */
+let customBundlePromise: Promise<CosmeticBundle | null> | null = null;
+
+/** Drop cached picker rules / custom bundle (and CSS built from them)
+ *  after either changes in storage. */
+export function invalidateUserCosmetics(): void {
   userRulesPromise = null;
+  customBundlePromise = null;
   cssEpoch++;
   cssCache.clear();
+}
+
+function getCustomBundle(): Promise<CosmeticBundle | null> {
+  if (!customBundlePromise) {
+    const p = chrome.storage.local
+      .get([CUSTOM_COSMETIC_KEY])
+      .then((s) => {
+        const v: unknown = s[CUSTOM_COSMETIC_KEY];
+        return isCosmeticBundle(v) ? v : null;
+      })
+      .catch((err: unknown) => {
+        console.debug('[cosmetics] custom bundle read failed', err);
+        if (customBundlePromise === p) customBundlePromise = null;
+        return null;
+      });
+    customBundlePromise = p;
+  }
+  return customBundlePromise;
 }
 
 function getUserRules(): Promise<UserRule[]> {
@@ -325,14 +385,17 @@ async function cssForHostname(hostname: string): Promise<string> {
     return cached;
   }
   const epoch = cssEpoch;
-  const [matcher, userRules] = await Promise.all([getMatcher(), getUserRules()]);
-  const { hide } = matcher.match(hostname);
-  // User rules go in their own rules so one bad hand-edited selector can't
-  // take the list selectors down with it (CSS drops a whole selector list).
-  const userCss = selectorsForHostname(userRules, hostname)
-    .map((s) => buildHideCss([s]))
-    .join('\n');
-  const css = [hide.length > 0 ? buildHideCss(hide) : '', userCss].filter(Boolean).join('\n');
+  const [matcher, userRules, custom] = await Promise.all([
+    getMatcher(),
+    getUserRules(),
+    getCustomBundle(),
+  ]);
+  const css = composeHideCss({
+    listHide: matcher.match(hostname).hide,
+    pickerSelectors: selectorsForHostname(userRules, hostname),
+    custom,
+    hostname,
+  });
   if (epoch === cssEpoch) {
     cssCache.set(hostname, css);
     if (cssCache.size > CSS_CACHE_MAX) {
