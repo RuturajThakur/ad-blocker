@@ -13,7 +13,6 @@ apps/
 packages/
   filter-compiler-rs/  Rust crate that compiles to Wasm. Source of truth for the filter engine.
   filter-compiler-js/  TypeScript facade over the Wasm crate. Exposes `node.ts` (build-time) and `web.ts` (runtime).
-  storage-schema/    Typed chrome.storage schema + migrations.
   ui-kit/            (placeholder) Shared UI primitives for popup + options.
 scripts/             Repo-level scripts (release, list sync, size reports).
 docs/adrs/           Architecture decision records.

@@ -30,6 +30,8 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { SOURCE_IDS, SOURCE_UPSTREAM_URLS } from '../src/shared/messages.js';
+
 // ---------------------------------------------------------------------------
 // Configuration.
 // ---------------------------------------------------------------------------
@@ -43,33 +45,15 @@ interface ListSource {
 }
 
 /**
- * The canonical upstream URLs. Intentionally hard-coded — these are the
- * lists the extension ships by default. If we add more, they come through
- * this list; custom subscriptions are a later feature (not Phase 4b).
+ * The canonical upstream URLs, derived from `SOURCE_UPSTREAM_URLS` in
+ * src/shared/messages.ts — the same table the SW's auto-refresh uses — so
+ * build-time vendoring and runtime refresh can never fetch different lists.
+ * Adding a source there adds it here.
  */
-const SOURCES: readonly ListSource[] = [
-  { id: 'easylist', url: 'https://easylist.to/easylist/easylist.txt' },
-  {
-    id: 'easyprivacy',
-    url: 'https://easylist.to/easylist/easyprivacy.txt',
-  },
-  // Annoyance-class lists. These two are the canonical EasyList-project
-  // companions to the core lists above:
-  //   - easylist-cookie targets cookie-consent banners (GDPR notices,
-  //     "we use cookies" overlays, etc.).
-  //   - fanboy-annoyance targets newsletter/popups, "in-page" social
-  //     widgets, anti-adblock walls, and similar interstitials.
-  // Both ship default-OFF (see SOURCE_DEFAULTS in src/shared/messages.ts)
-  // because they have a higher site-breakage rate than the baseline lists.
-  {
-    id: 'easylist-cookie',
-    url: 'https://secure.fanboy.co.nz/fanboy-cookiemonster.txt',
-  },
-  {
-    id: 'easylist-annoyances',
-    url: 'https://easylist.to/easylist/fanboy-annoyance.txt',
-  },
-] as const;
+const SOURCES: readonly ListSource[] = SOURCE_IDS.map((id) => ({
+  id,
+  url: SOURCE_UPSTREAM_URLS[id],
+}));
 
 // ---------------------------------------------------------------------------
 // Path layout.

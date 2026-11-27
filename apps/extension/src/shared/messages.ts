@@ -1,17 +1,15 @@
-// Shared message-type contracts between popup/options and the SW.
+// Shared contracts between the extension's contexts: message shapes (popup,
+// content script, offscreen document ↔ SW), filter-source ids and their
+// chunking, storage keys, and DNR / refresh constants.
 //
-// The content script does NOT talk to the SW for cosmetic rules — it fetches
-// the web-accessible per-source `cosmetic-<source>.json` files directly,
-// merges them in-memory for whichever sources the user has enabled, and runs
-// the matcher locally. Keeping the content script off the message bus avoids
-// paying the SW wake-up cost on every page load, which is the hot path.
+// The content script sends one tiny `cs:apply-cosmetics` message per frame;
+// the SW owns cosmetic matching and injection (service-worker/cosmetics.ts).
 
 /** Narrow union of every message the SW can receive. The SW's onMessage
  *  handler switches exhaustively on `type` so adding a new variant is a
  *  compile-time prompt to handle it. */
 export type Message =
   | { type: 'popup:get-state' }
-  | { type: 'options:reload-rulesets' }
   /** Toggle pause for a specific eTLD+1. Popup is responsible for
    *  resolving the active tab's URL into a host before sending — the SW
    *  doesn't redo that work because it would have to query `tabs` with
@@ -158,13 +156,10 @@ export function chunksForSource(sourceId: SourceId): string[] {
 export const PAUSED_HOSTS_KEY = 'pausedHosts';
 
 /**
- * ID range we reserve for our pause session rules. Session rules are a
- * shared namespace within the extension; reserving an explicit range lets
- * the SW remove its own pause rules without disturbing any future
- * dynamic rules another subsystem might add.
- *
- * Sized for far more paused hosts than any realistic user will create.
- * Chrome's `MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES` is 5,000.
+ * ID range reserved for pause rules. Today a single dynamic rule at
+ * `PAUSE_RULE_ID_BASE` covers every paused host; the range lets the SW
+ * clean up its own rules (including legacy per-host session rules from
+ * earlier versions) without touching rules another subsystem might add.
  */
 export const PAUSE_RULE_ID_BASE = 100_000;
 export const PAUSE_RULE_ID_MAX = 199_999;
@@ -194,11 +189,10 @@ export const PAUSE_RULE_PRIORITY = 5;
 // ---------------------------------------------------------------------------
 
 /**
- * Upstream URLs each filter source is fetched from. Mirrors the table in
- * `scripts/fetch-lists.ts` — duplicated here because the SW is a browser
- * context and can't import from Node-only build scripts. If you add a new
- * source, update both files (and the manifest's `rule_resources[]`,
- * `SOURCE_IDS`, `SOURCE_DEFAULTS`).
+ * Upstream URLs each filter source is fetched from. Single source of truth:
+ * the SW's auto-refresh and the build-time `scripts/fetch-lists.ts` both
+ * read this table. If you add a new source, also update the manifest's
+ * `rule_resources[]`, `SOURCE_IDS`, and `SOURCE_DEFAULTS`.
  *
  * URLs MUST be HTTPS — the SW's fetch path treats anything else as a
  * configuration error and bails. We don't want a man-in-the-middle to be
@@ -240,9 +234,8 @@ export function cosmeticStorageKey(sourceId: SourceId): string {
 
 /**
  * `chrome.storage.local` key holding the ISO-8601 UTC timestamp of the
- * most recent successful refresh (across all sources). A future "About"
- * panel will surface this; the SW exposes it on `popup:get-state` for any
- * caller that wants to render it. `null` means "never refreshed" — the
+ * most recent successful refresh (across all sources). The options page
+ * renders it as "Last refreshed". Absent means "never refreshed" — the
  * extension is operating off the bundled-at-build-time assets only.
  */
 export const COSMETIC_LAST_REFRESHED_KEY = 'cosmeticLastRefreshed';

@@ -56,8 +56,6 @@ importers:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@20.19.39)
 
-  packages/storage-schema: {}
-
   packages/ui-kit: {}
 
 packages:
