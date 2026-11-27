@@ -1,0 +1,115 @@
+name: Release
+
+# Push a tag like `v0.1.0` → this builds the extension from scratch and
+# publishes a GitHub Release with a ready-to-install zip attached.
+#
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# The tag must match the `version` in apps/extension/manifest.json, so the
+# zip's version and the Release name can never disagree.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # create the Release and upload the zip
+
+jobs:
+  release:
+    name: Build & publish release
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches manifest version
+        id: version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          MANIFEST=$(jq -r .version apps/extension/manifest.json)
+          if [ "$TAG" != "$MANIFEST" ]; then
+            echo "::error::Tag v$TAG does not match manifest.json version $MANIFEST. Bump the version (manifest.json + package.json) or fix the tag."
+            exit 1
+          fi
+          echo "version=$TAG" >> "$GITHUB_OUTPUT"
+
+      # --- Wasm compiler (same steps as ci.yml) ---------------------------
+      - name: Install Rust toolchain
+        run: rustup show
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/filter-compiler-rs
+
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Install Binaryen (wasm-opt)
+        run: |
+          VER=version_119
+          curl -L -o binaryen.tar.gz \
+            "https://github.com/WebAssembly/binaryen/releases/download/${VER}/binaryen-${VER}-x86_64-linux.tar.gz"
+          tar xf binaryen.tar.gz
+          echo "$PWD/binaryen-${VER}/bin" >> "$GITHUB_PATH"
+
+      - name: Build & optimise Wasm
+        working-directory: packages/filter-compiler-rs
+        run: |
+          wasm-pack build --release --target web --out-dir pkg
+          wasm-opt -O3 --strip-debug pkg/filter_compiler_rs_bg.wasm -o pkg/opt.wasm
+          mv pkg/opt.wasm pkg/filter_compiler_rs_bg.wasm
+
+      # --- Extension -----------------------------------------------------
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install JS/TS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck & test
+        run: pnpm typecheck && pnpm test
+
+      # Always fresh for a release: users get the newest lists at install
+      # time (the extension then keeps them current on its own).
+      - name: Fetch filter lists
+        run: pnpm --filter @ad-blocker/extension lists:fetch
+
+      - name: Build extension
+        run: pnpm --filter @ad-blocker/extension build
+
+      # Ship only what Chrome needs: no source maps, no dev QA page.
+      - name: Package zip
+        id: zip
+        run: |
+          NAME="ad-blocker-${{ steps.version.outputs.version }}.zip"
+          cd apps/extension/dist
+          zip -r -9 "$GITHUB_WORKSPACE/$NAME" . -x '*.map' -x 'qa-test.*'
+          cd "$GITHUB_WORKSPACE"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          ls -l "$NAME"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          ## Install
+
+          1. Download **${{ steps.zip.outputs.name }}** below and unzip it to a folder you'll keep (Chrome loads it from there).
+          2. Open `chrome://extensions` and turn on **Developer mode** (top right).
+          3. Click **Load unpacked** and pick the unzipped folder.
+
+          To update later: unzip the new version over the same folder, then press the reload icon on the extension card. Your settings are kept.
+
+          ---
+          EOF
+          gh release create "$GITHUB_REF_NAME" "${{ steps.zip.outputs.name }}" \
+            --title "Ad Blocker ${{ steps.version.outputs.version }}" \
+            --notes-file notes.md \
+            --generate-notes \
+            --verify-tag

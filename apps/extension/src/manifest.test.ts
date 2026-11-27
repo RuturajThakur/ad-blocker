@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-const manifest = JSON.parse(
-  readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../manifest.json'), 'utf-8'),
-) as {
+const here = dirname(fileURLToPath(import.meta.url));
+const readJson = (rel: string): unknown => JSON.parse(readFileSync(resolve(here, rel), 'utf-8'));
+
+const manifest = readJson('../manifest.json') as {
+  version: string;
   permissions: string[];
   content_security_policy?: { extension_pages?: string };
 };
@@ -25,5 +27,12 @@ describe('manifest.json', () => {
     for (const p of ['offscreen', 'scripting', 'declarativeNetRequestFeedback', 'alarms', 'contextMenus']) {
       expect(manifest.permissions).toContain(p);
     }
+  });
+
+  it('version matches package.json (the release workflow checks the tag against it)', () => {
+    const pkg = readJson('../package.json') as { version: string };
+    expect(manifest.version).toBe(pkg.version);
+    // Chrome only accepts 1-4 dot-separated integers.
+    expect(manifest.version).toMatch(/^\d+(\.\d+){0,3}$/);
   });
 });

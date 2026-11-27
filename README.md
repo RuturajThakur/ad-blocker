@@ -1,49 +1,129 @@
 # Ad Blocker
 
-A Chrome MV3 ad blocker with a custom Rust/Wasm filter compiler.
+A fast, lightweight ad and tracker blocker for Chrome (Manifest V3).
+It uses Chrome's built-in blocking engine for network requests, and runs
+its own filter-list compiler (written in Rust and compiled to WebAssembly)
+to hide ads that are already on the page.
 
-See `ad-blocker-architecture.docx` for the full architecture + development plan, and `docs/adrs/0001-rust-wasm-compiler.md` for the compiler decision record.
+- **Blocks ads and trackers** with EasyList and EasyPrivacy. You can also
+  turn on the cookie-banner and annoyance lists.
+- **Hides leftover ad boxes**, the empty spaces and sponsored blocks that
+  network blocking can't remove.
+- **Hide anything yourself**: right-click → *Hide element…*, or click
+  *Hide an element* in the toolbar popup. You can make the selection wider or
+  narrower before saving.
+- **Write your own filters** in standard filter-list syntax, such as
+  `||ads.example^`, `example.com##.banner` or `site.com#@#.ad`.
+- **Pause per site** from the popup or with <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>.
+  The toolbar badge shows *OFF* while a site is paused.
+- **Keeps itself up to date**: element-hiding rules refresh weekly in the
+  background. You can also press *Update now* in Settings.
+- **Backup and restore**: export all your settings, sites and filters to a
+  file, then import them on another computer.
+- **Private**: it collects nothing and sends nothing. See [PRIVACY.md](PRIVACY.md).
 
-## Repository layout
+## Install
 
+1. Go to the [**Releases**](../../releases/latest) page and download
+   `ad-blocker-<version>.zip`.
+2. Unzip it into a folder you'll keep. Chrome loads the extension from that
+   folder, so don't delete it.
+3. Open `chrome://extensions` and switch on **Developer mode** (top right).
+4. Click **Load unpacked** and select the unzipped folder.
+5. Optional: pin the extension from the puzzle-piece menu so the blocked-count
+   badge is always visible.
+
+**To update:** unzip the new version over the same folder, then click the
+reload ↻ icon on the extension's card in `chrome://extensions`. Your settings
+are kept.
+
+Requires Chrome 120 or newer. Other Chromium browsers (Edge, Brave, Opera)
+should work the same way.
+
+## Using it
+
+| To… | Do this |
+| --- | --- |
+| See what's blocked on a page | Click the toolbar icon |
+| Turn blocking off on a site that broke | Popup → **Pause on this site**, or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> |
+| Remove an annoying element | Right-click it → **Hide element…** → adjust → **Hide** |
+| Undo a hidden element | Settings → **My filters** → remove it |
+| Add your own rules | Settings → **My filters** → **Custom rules**, then <kbd>Ctrl</kbd>+<kbd>S</kbd> |
+| Block cookie banners / pop-ups | Settings → **Filter lists** → turn on *Cookie banners* / *Annoyances* |
+
+### Custom rule examples
+
+```text
+! Lines starting with ! are comments
+||doubleclick.net^              block every request to a domain
+@@||cdn.example.com^            allow a domain the lists block
+##.sponsored                    hide .sponsored elements on every site
+news.example.com##.promo-box    hide on one site only
+example.com#@#.ad               un-hide a list rule that breaks example.com
 ```
-apps/
-  extension/         Chrome MV3 extension (manifest, service worker, content script, popup, options)
-  crawler/           (placeholder) Headless regression crawler
-packages/
-  filter-compiler-rs/  Rust crate that compiles to Wasm. Source of truth for the filter engine.
-  filter-compiler-js/  TypeScript facade over the Wasm crate. Exposes `node.ts` (build-time) and `web.ts` (runtime).
-  ui-kit/            (placeholder) Shared UI primitives for popup + options.
-scripts/             Repo-level scripts (release, list sync, size reports).
-docs/adrs/           Architecture decision records.
-.github/workflows/   CI (rust, wasm size budget, fuzz smoke, node).
+
+## Development
+
+The repo is a pnpm monorepo:
+
+```text
+apps/extension/              The Chrome extension (service worker, content script, popup, options, picker)
+packages/filter-compiler-rs/ Rust filter-list compiler → WebAssembly
+packages/filter-compiler-js/ TypeScript wrapper used at build time (Node) and at runtime (service worker)
+scripts/                     Repo scripts (local build)
+docs/adrs/                   Architecture decision records
 ```
 
-## Toolchain
+### Toolchain
 
-- **Node**: >=20
-- **pnpm**: 9.x (pinned via `packageManager` in root `package.json`)
-- **Rust**: 1.86.0 (pinned via `rust-toolchain.toml` at both repo root and crate)
-- **wasm-pack**: latest stable
-- **wasm-opt**: from Binaryen (required for release-size budget)
+- Node ≥ 20 and **pnpm 9.12.0** (`npm install -g pnpm@9.12.0`)
+- **Rust 1.86.0**. `rust-toolchain.toml` selects it automatically.
+- **wasm-pack**, plus **wasm-opt** from Binaryen
 
-## Getting started
+### Build
 
 ```sh
-# Install Node deps
-pnpm install
-
-# Build everything (workspace-wide; no-ops on packages without a build script)
-pnpm build
-
-# Rust crate: test + build Wasm
+# 1. Wasm compiler
 cd packages/filter-compiler-rs
-cargo test
-wasm-pack build --target web --release
+wasm-pack build --release --target web --out-dir pkg
+cd ../..
+
+# 2. Extension
+pnpm install
+pnpm -F @ad-blocker/extension lists:fetch   # download the filter lists
+pnpm build                                  # → apps/extension/dist
+pnpm test
 ```
 
-CI enforces a 1 MB size budget on the release Wasm artifact. Keep it lean.
+Load `apps/extension/dist` with **Load unpacked**. After rebuilding, press
+reload on the extension card.
 
-## Status
+**Windows:** if Smart App Control is on, it blocks the programs Rust compiles
+during a build. Build the wasm part in WSL instead. After installing Rust,
+wasm-pack and binaryen inside WSL, run this from PowerShell:
 
-Phase 0 — monorepo scaffolding. The Wasm binding is a stub; `filter-compiler-js/{node,web}.ts` throw `"not wired yet"` until Phase 1.
+```powershell
+.\scripts\build-local.ps1             # full build
+.\scripts\build-local.ps1 -SkipWasm   # TypeScript-only changes
+```
+
+### Releasing
+
+1. Bump `version` in `apps/extension/manifest.json` and
+   `apps/extension/package.json`. A test makes sure they match.
+2. Commit, then tag and push:
+
+   ```sh
+   git tag v0.1.0
+   git push origin v0.1.0
+   ```
+
+3. The **Release** workflow builds everything from scratch and publishes a
+   GitHub Release with the zip attached. It fails if the tag doesn't match
+   the manifest version.
+
+## License
+
+MIT. See [LICENSE](LICENSE). The filter lists are © their respective authors
+([EasyList](https://easylist.to/)) and are downloaded at build time rather
+than stored in this repo.

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Ad Blocker (dev)",
-  "version": "0.0.1",
-  "description": "Chrome MV3 ad blocker — development build.",
+  "name": "Ad Blocker",
+  "version": "0.1.0",
+  "description": "Fast, lightweight ad and tracker blocker. Hide any element, write your own filters, pause per site.",
   "minimum_chrome_version": "120",
   "permissions": [
     "declarativeNetRequest",
