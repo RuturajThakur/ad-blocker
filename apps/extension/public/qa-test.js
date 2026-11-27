@@ -8,7 +8,7 @@ document.getElementById('host').textContent = location.hostname || '(file://)';
 // Cosmetic CSS is injected by the SW as a user-origin stylesheet, which is
 // not visible in the DOM — so probe a known generic target's computed
 // style instead. Poll briefly: injection is async (SW round-trip).
-const probe = document.querySelector('.ad-banner');
+const probe = document.getElementById('ad-banner-1');
 const el = document.getElementById('style-count');
 const started = performance.now();
 (function check() {

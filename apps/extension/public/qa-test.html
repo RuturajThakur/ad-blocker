@@ -36,15 +36,16 @@
     </p>
 
     <h2>Generic rules (hide on every hostname)</h2>
-    <div class="marker ad-banner">class=ad-banner — should be hidden</div>
-    <div class="marker" id="adslot-123">id=adslot-123 — should be hidden</div>
+    <p>Selectors taken from real EasyList generic rules.</p>
+    <div class="marker" id="ad-banner-1">id=ad-banner-1 — should be hidden</div>
+    <div class="marker" id="AdSlot_megabanner">id=AdSlot_megabanner — should be hidden</div>
+    <div class="marker sponsor-box">class=sponsor-box — should be hidden</div>
 
-    <h2>Domain-scoped: example.com or sub.example.com</h2>
-    <p>Should hide on example.com (except exception) / sub.example.com:</p>
-    <div class="marker sponsor-box">class=sponsor-box — domain rule + exception on example.com</div>
-
-    <h2>Domain-scoped: news.site</h2>
-    <aside class="marker promo">aside.promo — hidden on news.site only</aside>
+    <h2>Domain-scoped rules</h2>
+    <p>
+      Domain rules only apply on their own sites, so test them there: e.g.
+      EasyList hides <kbd>.ad-banner</kbd> on britannica.com only.
+    </p>
 
     <h2>Controls (should always stay visible)</h2>
     <div class="marker pass-marker">plain control element — no rule targets this</div>
@@ -54,7 +55,7 @@
       <p>Hostname: <code id="host"></code></p>
       <p>
         Cosmetic injection (user-origin stylesheet — not in the DOM; check
-        the <kbd>.ad-banner</kbd> box's computed <kbd>display</kbd>):
+        the <kbd>#ad-banner-1</kbd> box's computed <kbd>display</kbd>):
         <code id="style-count">(checking...)</code>
       </p>
       <script src="qa-test.js"></script>
