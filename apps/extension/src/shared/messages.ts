@@ -21,6 +21,19 @@ export type Message =
   /** Clear all paused hosts. "Resume everywhere" affordance. */
   | { type: 'popup:resume-all' };
 
+/** Content script → SW. Sent once per frame at document_start; the SW
+ *  resolves the frame's cosmetic selectors and injects them with
+ *  `chrome.scripting.insertCSS` (user origin) into the sender's document.
+ *  Handled outside the popup `Message` router because it needs `sender`. */
+export type ContentMessage = { type: 'cs:apply-cosmetics' };
+
+/** SW → offscreen document: which of these selectors does Chrome accept? */
+export type OffscreenMessage = {
+  type: 'offscreen:validate-selectors';
+  selectors: string[];
+};
+export type OffscreenResponse = { ok: true; rejected: string[] };
+
 /** The SW's reply shape. Using a discriminated union on `ok` so callers
  *  have to check it before reading success fields.
  *
@@ -210,6 +223,15 @@ export const SOURCE_UPSTREAM_URLS: Readonly<Record<SourceId, string>> = {
  * partial-write on one source therefore can't corrupt another's bundle.
  */
 export const COSMETIC_STORAGE_PREFIX = 'cosmetic:';
+
+/**
+ * `chrome.storage.local` key for the merged + validated bundle the SW
+ * builds from the enabled sources. Deliberately NOT under
+ * `COSMETIC_STORAGE_PREFIX`: the SW invalidates the merged bundle whenever a
+ * `cosmetic:*` key changes, and writing the merged bundle must not trigger
+ * its own invalidation.
+ */
+export const COSMETIC_MERGED_KEY = 'cosmeticMerged';
 
 /** Build the storage key for a single source's refreshed bundle. */
 export function cosmeticStorageKey(sourceId: SourceId): string {

@@ -40,6 +40,24 @@ export function hideRuleText(selectors: readonly string[]): string {
 }
 
 /**
+ * Render selectors as a stylesheet of chunked hide rules. Used where we
+ * can't call `insertRule` per chunk (the SW's `scripting.insertCSS` path):
+ * selectors should already be validated, and chunking still limits the
+ * blast radius of anything that slipped through to one rule's worth.
+ */
+export function buildHideCss(
+  selectors: readonly string[],
+  chunkSize: number = HIDE_CHUNK_SIZE,
+): string {
+  const size = Math.max(1, Math.floor(chunkSize));
+  const rules: string[] = [];
+  for (let i = 0; i < selectors.length; i += size) {
+    rules.push(hideRuleText(selectors.slice(i, i + size)));
+  }
+  return rules.join('\n');
+}
+
+/**
  * Insert `selectors` as hide rules using `insert`, isolating and dropping
  * any selectors the engine rejects. Pure with respect to its inputs — all
  * side effects go through `insert`, which keeps this unit-testable without

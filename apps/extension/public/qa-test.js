@@ -5,12 +5,19 @@
 
 document.getElementById('host').textContent = location.hostname || '(file://)';
 
-// Defer one tick so the content script has a chance to inject its <style>.
-setTimeout(() => {
-  const style = document.querySelector('style[data-ad-blocker="cosmetic"]');
-  const el = document.getElementById('style-count');
-  if (!el) return;
-  el.textContent = style
-    ? `found — ${style.textContent.length} chars`
-    : 'NOT FOUND (content script did not run or bundle fetch failed)';
-}, 50);
+// Cosmetic CSS is injected by the SW as a user-origin stylesheet, which is
+// not visible in the DOM — so probe a known generic target's computed
+// style instead. Poll briefly: injection is async (SW round-trip).
+const probe = document.querySelector('.ad-banner');
+const el = document.getElementById('style-count');
+const started = performance.now();
+(function check() {
+  if (!probe || !el) return;
+  if (getComputedStyle(probe).display === 'none') {
+    el.textContent = `applied after ~${Math.round(performance.now() - started)} ms`;
+  } else if (performance.now() - started > 3000) {
+    el.textContent = 'NOT APPLIED (content script did not run, SW failed, or site is paused)';
+  } else {
+    setTimeout(check, 25);
+  }
+})();

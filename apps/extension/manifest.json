@@ -11,6 +11,7 @@
     "unlimitedStorage",
     "alarms",
     "scripting",
+    "offscreen",
     "tabs"
   ],
   "host_permissions": ["<all_urls>"],

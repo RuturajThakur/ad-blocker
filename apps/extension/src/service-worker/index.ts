@@ -39,51 +39,24 @@ import {
   AUTO_REFRESH_KEY,
   CHUNK_IDS,
   COSMETIC_REFRESH_ALARM,
+  COSMETIC_STORAGE_PREFIX,
   PAUSED_HOSTS_KEY,
   PAUSE_RULE_ID_BASE,
   PAUSE_RULE_ID_MAX,
   PAUSE_RULE_PRIORITY,
-  SOURCE_DEFAULTS,
   SOURCE_IDS,
   chunksForSource,
   type Message,
   type Response,
-  type SourceId,
 } from '../shared/messages.js';
+import { readPausedHosts, readSourcePrefs } from '../shared/prefs.js';
 import {
   initBadgeStyling,
   updateBadgeForActiveTab,
   updateBadgeForTab,
 } from './badge.js';
+import { applyCosmetics, invalidateCosmetics, warmCosmetics } from './cosmetics.js';
 import { runRefresh, setupRefreshAlarm } from './refresh.js';
-
-/**
- * Read the user's per-source enable prefs from storage. Falls back to the
- * `SOURCE_DEFAULTS` map for any source that doesn't have a stored value
- * yet — that map is the single source of truth for default-on vs default-
- * off, shared with the content script so the two can never disagree.
- *
- * Storage keys are source ids, not chunk ids. The user doesn't toggle
- * individual chunks, and persisting per-chunk booleans would be a
- * forward-compat trap — changing CHUNKS_PER_SOURCE would orphan old keys.
- */
-async function readSourcePrefs(): Promise<Record<SourceId, boolean>> {
-  // Spread to a mutable array — `chrome.storage.sync.get` requires
-  // `string[]`, and SOURCE_IDS is a readonly tuple for type-safety.
-  const stored = await chrome.storage.sync.get([...SOURCE_IDS]);
-  const out = {} as Record<SourceId, boolean>;
-  for (const id of SOURCE_IDS) {
-    // `typeof stored[id] !== 'boolean'` covers both "never set" and
-    // "corrupted" — both fall back to the per-source default. Using a
-    // typed default map (rather than blanket `true`) lets us add lists
-    // like the annoyance pair which should ship off-by-default.
-    out[id] =
-      typeof stored[id] === 'boolean'
-        ? (stored[id] as boolean)
-        : SOURCE_DEFAULTS[id];
-  }
-  return out;
-}
 
 /**
  * Reconcile the DNR chunk enable state against the user's source-level
@@ -136,20 +109,6 @@ async function reconcileRulesets(): Promise<void> {
 // ---------------------------------------------------------------------------
 // Pause-on-host: storage + DNR session rules.
 // ---------------------------------------------------------------------------
-
-/**
- * Read paused eTLD+1 hosts from local storage. Always returns an array,
- * even when storage has never been written to or holds garbage — the SW
- * shouldn't crash on a hand-edited prefs file.
- */
-async function readPausedHosts(): Promise<string[]> {
-  const stored = await chrome.storage.local.get([PAUSED_HOSTS_KEY]);
-  const raw = stored[PAUSED_HOSTS_KEY];
-  if (!Array.isArray(raw)) return [];
-  // Filter to strings — defensive against partial/corrupt writes from
-  // older versions of the extension.
-  return raw.filter((x): x is string => typeof x === 'string');
-}
 
 /** Write paused hosts back, normalised: lowercased, deduped, sorted. */
 async function writePausedHosts(hosts: string[]): Promise<void> {
@@ -290,6 +249,10 @@ chrome.runtime.onInstalled.addListener((details) => {
   // the user's autoRefresh preference and is idempotent (won't reset an
   // already-running schedule), so it's safe on every onInstalled.
   void setupRefreshAlarm();
+  // Install or update means new bundled cosmetic assets; any persisted
+  // merged bundle was built from the old ones.
+  invalidateCosmetics();
+  warmCosmetics();
 });
 
 chrome.runtime.onStartup.addListener(() => {
@@ -307,7 +270,22 @@ chrome.runtime.onStartup.addListener(() => {
   // alarm was somehow cleared between sessions or the user toggled
   // autoRefresh while the browser was closed.
   void setupRefreshAlarm();
+  // Load (or rebuild) the merged cosmetic bundle before the first page asks.
+  warmCosmetics();
 });
+
+/**
+ * Invalidate the merged cosmetic bundle and rebuild it shortly after.
+ * Debounced because a refresh pass writes one `cosmetic:<id>` key per
+ * source in quick succession; each write would otherwise trigger its own
+ * full merge + offscreen validation.
+ */
+let cosmeticRebuildTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleCosmeticRebuild(): void {
+  invalidateCosmetics();
+  clearTimeout(cosmeticRebuildTimer);
+  cosmeticRebuildTimer = setTimeout(warmCosmetics, 1_000);
+}
 
 // Cosmetic-refresh alarm fires on schedule (~weekly) and runs the
 // fetch/compile/store loop. We re-check the autoRefresh pref inside
@@ -360,8 +338,15 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (AUTO_REFRESH_KEY in changes) {
       void setupRefreshAlarm();
     }
-  } else if (area === 'local' && PAUSED_HOSTS_KEY in changes) {
-    void reconcilePauseRules();
+    if (SOURCE_IDS.some((id) => id in changes)) {
+      scheduleCosmeticRebuild();
+    }
+  } else if (area === 'local') {
+    if (PAUSED_HOSTS_KEY in changes) void reconcilePauseRules();
+    // A refreshed per-source bundle landed (slice 5.5 auto-refresh).
+    if (Object.keys(changes).some((k) => k.startsWith(COSMETIC_STORAGE_PREFIX))) {
+      scheduleCosmeticRebuild();
+    }
   }
 });
 
@@ -369,7 +354,19 @@ chrome.storage.onChanged.addListener((changes, area) => {
 // Message router.
 // ---------------------------------------------------------------------------
 
-chrome.runtime.onMessage.addListener((raw: unknown, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
+  // Content-script cosmetics request. Routed separately from the popup
+  // `Message` union because it needs `sender` (tab, frame, document ids).
+  if ((raw as { type?: unknown } | null)?.type === 'cs:apply-cosmetics') {
+    applyCosmetics(sender)
+      .then(() => sendResponse({ ok: true }))
+      .catch((err: unknown) => {
+        console.debug('[sw] applyCosmetics failed', { url: sender.url, err });
+        sendResponse({ ok: false, error: String(err) });
+      });
+    return true;
+  }
+
   // The onMessage callback must `return true` for async responses, which
   // tells Chrome to keep the message port open until sendResponse fires.
   // We return true unconditionally below so every branch stays uniform.

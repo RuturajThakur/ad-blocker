@@ -14,7 +14,7 @@
 // surface.
 
 import { etldPlusOne } from '../shared/etld.js';
-import { PAUSED_HOSTS_KEY } from '../shared/messages.js';
+import { isHostPaused } from '../shared/prefs.js';
 
 /**
  * Badge background colors. Two states, two colors:
@@ -87,26 +87,6 @@ export async function initBadgeStyling(): Promise<void> {
 }
 
 /**
- * Whether this tab's eTLD+1 is on the user's paused list. Returning `false`
- * on any failure is the right default: the badge will then show the blocked
- * count, which is at worst "noisy" — never "wrong" in a privacy sense.
- */
-async function isTabPaused(tab: chrome.tabs.Tab): Promise<boolean> {
-  if (!tab.url) return false;
-  const host = etldPlusOne(tab.url);
-  if (!host) return false;
-  try {
-    const stored = await chrome.storage.local.get([PAUSED_HOSTS_KEY]);
-    const list = stored[PAUSED_HOSTS_KEY];
-    if (!Array.isArray(list)) return false;
-    return list.includes(host);
-  } catch (err) {
-    console.debug('[sw] badge: pause-state read failed', err);
-    return false;
-  }
-}
-
-/**
  * Refresh the badge for a single tab. Idempotent — safe to call on every
  * tab event without a debounce. Two outcomes:
  *
@@ -135,7 +115,7 @@ async function isTabPaused(tab: chrome.tabs.Tab): Promise<boolean> {
 export async function updateBadgeForTab(tabId: number): Promise<void> {
   try {
     const tab = await chrome.tabs.get(tabId);
-    if (await isTabPaused(tab)) {
+    if (tab.url && (await isHostPaused(etldPlusOne(tab.url)))) {
       await chrome.action.setBadgeBackgroundColor({
         color: BADGE_BG_PAUSED,
         tabId,

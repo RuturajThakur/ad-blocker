@@ -42,12 +42,11 @@ import {
   COSMETIC_REFRESH_ALARM,
   COSMETIC_REFRESH_INITIAL_DELAY_MIN,
   COSMETIC_REFRESH_PERIOD_MIN,
-  SOURCE_DEFAULTS,
-  SOURCE_IDS,
   SOURCE_UPSTREAM_URLS,
   cosmeticStorageKey,
   type SourceId,
 } from '../shared/messages.js';
+import { readEnabledSources } from '../shared/prefs.js';
 
 import type { CosmeticBundle } from '@ad-blocker/filter-compiler-js/compile-browser';
 
@@ -72,26 +71,6 @@ export async function isAutoRefreshEnabled(): Promise<boolean> {
   } catch (err) {
     console.debug('[refresh] autoRefresh pref read failed', err);
     return AUTO_REFRESH_DEFAULT;
-  }
-}
-
-/**
- * Read which filter sources the user has enabled. Mirrors `readSourcePrefs`
- * in the SW's index.ts — duplicated rather than imported because circular
- * imports between `index.ts` and `refresh.ts` would otherwise tie the
- * module graph in a knot.
- */
-async function readEnabledSources(): Promise<SourceId[]> {
-  try {
-    const stored = await chrome.storage.sync.get([...SOURCE_IDS]);
-    return SOURCE_IDS.filter((id) =>
-      typeof stored[id] === 'boolean'
-        ? (stored[id] as boolean)
-        : SOURCE_DEFAULTS[id],
-    );
-  } catch (err) {
-    console.debug('[refresh] enabled-sources read failed', err);
-    return SOURCE_IDS.filter((id) => SOURCE_DEFAULTS[id]);
   }
 }
 

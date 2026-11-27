@@ -56,6 +56,14 @@ export default defineConfig({
     // DevTools window. They stay out of the user's browser unless they
     // explicitly open devtools, so the size cost is local-only.
     sourcemap: true,
+    // The offscreen selector validator isn't referenced from the manifest,
+    // so crxjs won't discover it; list it as an extra entry. It lands at
+    // dist/src/offscreen/index.html, the path cosmetics.ts opens.
+    rollupOptions: {
+      input: {
+        offscreen: resolve(HERE, 'src/offscreen/index.html'),
+      },
+    },
   },
 
   plugins: [

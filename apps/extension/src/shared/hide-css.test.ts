@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { HIDE_DECLARATION, insertHideRules, type InsertRule } from './hide-css.js';
+import {
+  HIDE_DECLARATION,
+  buildHideCss,
+  insertHideRules,
+  type InsertRule,
+} from './hide-css.js';
 
 /**
  * Fake engine: rejects any rule containing a selector from `bad`, mirroring
@@ -64,5 +69,16 @@ describe('insertHideRules()', () => {
     const res = insertHideRules(all, sheet.insert, 4);
     expect(res.inserted).toBe(0);
     expect(res.rejected.sort()).toEqual([...all].sort());
+  });
+});
+
+describe('buildHideCss()', () => {
+  it('renders one rule per chunk', () => {
+    const css = buildHideCss(sels(5), 2);
+    expect(css.split(HIDE_DECLARATION)).toHaveLength(4); // 3 rules
+    expect(css.startsWith('.ad-0,\n.ad-1 {')).toBe(true);
+  });
+  it('renders nothing for no selectors', () => {
+    expect(buildHideCss([])).toBe('');
   });
 });
