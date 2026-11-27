@@ -258,3 +258,13 @@ jobs:
       # errors — all things tests-with-fixtures don't cover.
       - name: Build extension
         run: pnpm --filter @ad-blocker/extension build
+
+      # Loadable unpacked build for manual QA: download, unzip, then
+      # chrome://extensions → Load unpacked. Also lets reviewers try a
+      # branch without a local Rust/wasm-pack toolchain.
+      - name: Upload extension build
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-dist-${{ github.sha }}
+          path: apps/extension/dist/
+          retention-days: 14
