@@ -5,7 +5,8 @@
   "description": "Chrome MV3 ad blocker extension (apps/extension).",
   "type": "module",
   "scripts": {
-    "build": "pnpm run build:rulesets && vite build",
+    "build": "pnpm run build:rulesets && vite build && pnpm run build:picker",
+    "build:picker": "tsx scripts/build-picker.ts",
     "build:rulesets": "tsx scripts/build-rulesets.ts",
     "lists:fetch": "tsx scripts/fetch-lists.ts",
     "bench:phase-4b": "tsx scripts/bench-phase-4b.ts",

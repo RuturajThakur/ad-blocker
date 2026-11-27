@@ -69,7 +69,7 @@ function positionalSegment(el: Element): string {
  *      and describe the path down with child combinators.
  *   3. Fall back to a positional path from <body>.
  */
-export function buildSelector(el: Element): string {
+function buildSelector(el: Element): string {
   const own = semanticSegment(el);
   // Class-based selectors that match a handful of elements are usually what
   // the user wants ("all these promo boxes"); dozens means it's too broad.

@@ -1,12 +1,13 @@
-/// <reference types="@crxjs/vite-plugin/client" />
 // Element picker orchestration (SW side): starting the picker in a tab /
 // frame, the "Hide element…" context-menu entry, and saving the rules the
 // picker sends back.
 
-// IIFE build: a single self-contained file that `executeScript` can run in
-// any frame, including sandboxed / opaque-origin ones where an ESM loader's
-// dynamic import would fail.
-import pickerScript from '../picker/index.ts?script&iife';
+/**
+ * The picker, built as one self-contained IIFE by scripts/build-picker.ts
+ * (a post-step of `pnpm build`). A classic script with no imports runs in
+ * any frame, including sandboxed ones where an ESM loader would fail.
+ */
+const PICKER_SCRIPT_PATH = 'picker.js';
 
 import { etldPlusOne } from '../shared/etld.js';
 import type { PickerResponse } from '../shared/messages.js';
@@ -38,7 +39,7 @@ export async function setupPickerMenu(): Promise<void> {
 export async function startPicker(tabId: number, frameId = 0): Promise<void> {
   await chrome.scripting.executeScript({
     target: { tabId, frameIds: [frameId] },
-    files: [pickerScript],
+    files: [PICKER_SCRIPT_PATH],
   });
 }
 
