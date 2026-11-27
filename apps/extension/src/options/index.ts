@@ -13,10 +13,12 @@ import {
   PAUSED_HOSTS_KEY,
   SOURCE_DEFAULTS,
   SOURCE_IDS,
+  TOGGLE_PAUSE_COMMAND,
   type Message,
   type Response,
 } from '../shared/messages.js';
-import { readPausedHosts } from '../shared/prefs.js';
+import { readPausedHosts, readSourcePrefs } from '../shared/prefs.js';
+import { buildBackup, parseBackup } from '../shared/settings-backup.js';
 
 const toastEl = document.getElementById('toast') as HTMLElement;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -125,15 +127,90 @@ async function renderPausedSites(): Promise<void> {
   empty.hidden = hosts.length > 0;
 }
 
-// Keep the page live if the popup (or another options tab) changes state.
+// ---------------------------------------------------------------------------
+// Backup: export / import.
+// ---------------------------------------------------------------------------
+
+async function exportSettings(): Promise<void> {
+  const [lists, sync, pausedHosts] = await Promise.all([
+    readSourcePrefs(),
+    chrome.storage.sync.get([AUTO_REFRESH_KEY]),
+    readPausedHosts().catch(() => [] as string[]),
+  ]);
+  const backup = buildBackup({
+    lists,
+    autoRefresh:
+      typeof sync[AUTO_REFRESH_KEY] === 'boolean'
+        ? (sync[AUTO_REFRESH_KEY] as boolean)
+        : AUTO_REFRESH_DEFAULT,
+    pausedHosts,
+  });
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `ad-blocker-settings-${backup.exportedAt.slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+async function importSettings(file: File): Promise<void> {
+  try {
+    const parsed = parseBackup(await file.text());
+    if (Object.keys(parsed.sync).length > 0) {
+      await chrome.storage.sync.set(parsed.sync);
+    }
+    if (parsed.pausedHosts) {
+      const resp = await send({ type: 'options:set-paused-hosts', hosts: parsed.pausedHosts });
+      if (!resp.ok) throw new Error('Could not restore paused sites.');
+    }
+    toast('Settings imported');
+  } catch (err) {
+    toast(err instanceof Error ? err.message : 'Import failed');
+  }
+}
+
+function setupBackup(): void {
+  const input = document.getElementById('importFile') as HTMLInputElement | null;
+  document.getElementById('exportBtn')?.addEventListener('click', () => void exportSettings());
+  document.getElementById('importBtn')?.addEventListener('click', () => input?.click());
+  input?.addEventListener('change', () => {
+    const file = input.files?.[0];
+    input.value = ''; // allow re-importing the same file
+    if (file) void importSettings(file);
+  });
+}
+
+/** Show the user's actual shortcut (they may have rebound it). */
+async function renderShortcut(): Promise<void> {
+  const el = document.getElementById('shortcut');
+  if (!el) return;
+  const cmd = (await chrome.commands.getAll()).find((c) => c.name === TOGGLE_PAUSE_COMMAND);
+  if (cmd?.shortcut) el.textContent = cmd.shortcut;
+  else el.parentElement?.replaceChildren('No paused sites. Pause a site from the toolbar popup.');
+}
+
+// Keep the page live if the popup, an import, or another options tab
+// changes state.
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'sync') {
+    for (const [key, change] of Object.entries(changes)) {
+      const el = document.getElementById(key);
+      if (el instanceof HTMLInputElement && typeof change.newValue === 'boolean') {
+        el.checked = change.newValue;
+      }
+    }
+    return;
+  }
   if (area !== 'local') return;
   if (PAUSED_HOSTS_KEY in changes) void renderPausedSites();
   if (COSMETIC_LAST_REFRESHED_KEY in changes) void renderLastRefreshed();
 });
 
 setupRefreshNow();
+setupBackup();
 void Promise.all([
+  renderShortcut(),
   ...SOURCE_IDS.map((id) => bindToggle(id, SOURCE_DEFAULTS[id])),
   bindToggle(AUTO_REFRESH_KEY, AUTO_REFRESH_DEFAULT),
   renderLastRefreshed(),

@@ -44,6 +44,7 @@ import {
   PAUSE_RULE_ID_MAX,
   PAUSE_RULE_PRIORITY,
   SOURCE_IDS,
+  TOGGLE_PAUSE_COMMAND,
   chunksForSource,
   type Message,
   type Response,
@@ -303,6 +304,18 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   void runRefresh();
 });
 
+// Keyboard shortcut: toggle pause for the active tab's site, then reload
+// so the page reflects the new policy (same behaviour as the popup button).
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command !== TOGGLE_PAUSE_COMMAND) return;
+  const host = tab?.url ? etldPlusOne(tab.url) : null;
+  if (!host || tab?.id === undefined) return;
+  const tabId = tab.id;
+  togglePauseForHost(host)
+    .then(() => chrome.tabs.reload(tabId))
+    .catch((err: unknown) => console.warn('[sw] toggle-pause command failed', err));
+});
+
 // Badge update triggers. Chrome maintains the blocked count itself
 // (displayActionCountAsBadgeText); we only need to re-sync the paused
 // override when a tab's URL changes (it may have moved onto / off a paused
@@ -409,6 +422,17 @@ async function handleMessage(raw: unknown): Promise<Response> {
     case 'options:refresh-now':
       await runRefresh();
       return popupGetState();
+    case 'options:set-paused-hosts': {
+      if (!Array.isArray(msg.hosts)) {
+        return { ok: false, error: 'set-paused-hosts requires a hosts array' };
+      }
+      const hosts = msg.hosts
+        .map((h) => (typeof h === 'string' ? etldPlusOne(h.trim()) : null))
+        .filter((h): h is string => h !== null);
+      await writePausedHosts(hosts);
+      await reconcilePauseRules();
+      return popupGetState();
+    }
     default: {
       // Exhaustive-check — if `Message` grows a new variant and this
       // switch isn't updated, TS refuses to compile.

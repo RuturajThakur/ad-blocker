@@ -72,6 +72,7 @@
       button:hover { background: var(--bg); }
       button:disabled { opacity: 0.55; cursor: progress; }
       :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+      kbd { padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); font: 12px ui-monospace, 'Cascadia Mono', monospace; }
       details { color: var(--muted); font-size: 13px; }
       details summary { cursor: pointer; }
 
@@ -166,7 +167,20 @@
       <h2>Paused sites</h2>
       <div class="card">
         <ul id="pausedList" class="sites"></ul>
-        <div id="pausedEmpty" class="empty">No paused sites. Pause a site from the toolbar popup.</div>
+        <div id="pausedEmpty" class="empty">No paused sites. Pause a site from the toolbar popup or press <kbd id="shortcut">Alt+Shift+P</kbd>.</div>
+      </div>
+
+      <h2>Backup</h2>
+      <div class="card">
+        <div class="row">
+          <div class="text">
+            <div class="title">Export or import settings</div>
+            <div class="desc">Filter lists, update preference and paused sites, as a JSON file.</div>
+          </div>
+          <button id="exportBtn" type="button">Export</button>
+          <button id="importBtn" type="button">Import…</button>
+          <input id="importFile" type="file" accept="application/json,.json" hidden />
+        </div>
       </div>
     </div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>

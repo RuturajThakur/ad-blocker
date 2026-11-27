@@ -44,6 +44,12 @@
       "128": "icons/icon-128.png"
     }
   },
+  "commands": {
+    "toggle-pause": {
+      "suggested_key": { "default": "Alt+Shift+P" },
+      "description": "Pause or resume blocking on the current site"
+    }
+  },
   "options_ui": {
     "page": "src/options/index.html",
     "open_in_tab": true

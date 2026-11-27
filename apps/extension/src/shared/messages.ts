@@ -21,7 +21,14 @@ export type Message =
   /** Options page "Update now": run a cosmetic refresh pass immediately
    *  and reply once it finishes (success is visible via the
    *  `COSMETIC_LAST_REFRESHED_KEY` timestamp). */
-  | { type: 'options:refresh-now' };
+  | { type: 'options:refresh-now' }
+  /** Options page settings import: replace the paused-hosts list. The SW
+   *  normalises each entry to its eTLD+1 and drops invalid ones. */
+  | { type: 'options:set-paused-hosts'; hosts: string[] };
+
+/** Name of the `commands` entry (manifest.json) that toggles pause on the
+ *  active tab's site. */
+export const TOGGLE_PAUSE_COMMAND = 'toggle-pause';
 
 /** Content script → SW. Sent once per frame at document_start; the SW
  *  resolves the frame's cosmetic selectors and injects them with
