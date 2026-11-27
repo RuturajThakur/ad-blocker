@@ -38,6 +38,7 @@
 
 import { mergeAllBundles } from '../shared/cosmetic-merge.js';
 import { etldPlusOne } from '../shared/etld.js';
+import { insertHideRules, sheetInserter } from '../shared/hide-css.js';
 import {
   PAUSED_HOSTS_KEY,
   SOURCE_DEFAULTS,
@@ -206,17 +207,19 @@ async function loadBundle(sourceId: SourceId): Promise<CosmeticBundle | null> {
 })();
 
 /**
- * Build and inject a single <style> tag that hides all matched selectors.
+ * Inject a single <style> tag that hides all matched selectors.
  *
- * The selector list is joined into one CSS rule rather than one-per-rule
- * because the browser's selector matcher is very efficient at a single
- * multi-comma rule, and it halves the DOM nodes we insert.
+ * Selectors are inserted through the CSSOM in chunked rules rather than as
+ * one giant `a, b, c {}` text rule: CSS drops an entire selector list if
+ * any one entry is invalid, so a single bad upstream selector would
+ * otherwise disable all cosmetic filtering. `insertHideRules` bisects
+ * rejected chunks to isolate and drop only the offenders (see
+ * shared/hide-css.ts).
  *
  * We use `display: none !important` rather than `visibility: hidden`
  * because hidden elements can still occupy layout space, and any
  * author-level CSS that also sets `display` would win without the
- * `!important` qualifier. `!important` is justified here: the whole point
- * of a filter-list rule is to override whatever the page would normally do.
+ * `!important` qualifier.
  */
 function injectHideStyle(selectors: string[]): void {
   // document_start means <head> may not exist yet. Fall back to
@@ -237,8 +240,14 @@ function injectHideStyle(selectors: string[]): void {
   // `data-*` attribute for traceability — useful when debugging a page
   // where a user reports "my content disappeared". Grep-able in devtools.
   style.setAttribute('data-ad-blocker', 'cosmetic');
-  style.textContent = `${selectors.join(',\n')} { display: none !important; }`;
+  // Must be attached before `style.sheet` exists.
   host.appendChild(style);
+  const sheet = style.sheet;
+  if (!sheet) return;
+  const { rejected } = insertHideRules(selectors, sheetInserter(sheet));
+  if (rejected.length > 0) {
+    console.debug(`[cs] dropped ${rejected.length} invalid cosmetic selector(s)`, rejected);
+  }
 }
 
 export {};
