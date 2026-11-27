@@ -51,8 +51,9 @@ import {
 } from '../shared/messages.js';
 import { readPausedHosts, readSourcePrefs } from '../shared/prefs.js';
 import {
+  blockedCountForTab,
   initBadgeStyling,
-  updateBadgeForActiveTab,
+  updateBadgeForAllTabs,
   updateBadgeForTab,
 } from './badge.js';
 import { applyCosmetics, invalidateCosmetics, warmCosmetics } from './cosmetics.js';
@@ -244,7 +245,7 @@ chrome.runtime.onInstalled.addListener((details) => {
   // Badge styling (colors) is global; the count is per-tab and gets
   // populated for the currently-focused tab here so the user sees a badge
   // immediately after install, not only after their next tab switch.
-  void initBadgeStyling().then(() => updateBadgeForActiveTab());
+  void initBadgeStyling().then(() => updateBadgeForAllTabs());
   // Schedule the cosmetic-refresh alarm. setupRefreshAlarm is gated on
   // the user's autoRefresh preference and is idempotent (won't reset an
   // already-running schedule), so it's safe on every onInstalled.
@@ -264,7 +265,7 @@ chrome.runtime.onStartup.addListener(() => {
   void reconcilePauseRules();
   // Re-apply badge styling — Chrome persists the bg/text color within a
   // session but a browser restart resets them, so we set them again.
-  void initBadgeStyling().then(() => updateBadgeForActiveTab());
+  void initBadgeStyling().then(() => updateBadgeForAllTabs());
   // Alarms persist across browser restarts (chrome.alarms is durable),
   // but we still call setupRefreshAlarm here defensively in case the
   // alarm was somehow cleared between sessions or the user toggled
@@ -298,24 +299,12 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   void runRefresh();
 });
 
-// Badge update triggers. Two events are enough to keep the count fresh
-// without polling:
-//   - onActivated: the user switched tabs, so the badge must reflect the
-//     new tab's count rather than the old one.
-//   - onUpdated (status === 'complete'): a navigation in any tab finished,
-//     which is when getMatchedRules has the most freshly-rotated counts.
-//     Filtering on 'complete' avoids a flurry of redundant updates during
-//     the loading phase (each subresource fires onUpdated).
-//
-// Long-tail XHR after page-load won't refresh the badge — opening the
-// popup re-queries getMatchedRules directly, so the user always has a
-// way to get a fresher number when they care.
-chrome.tabs.onActivated.addListener(({ tabId }) => {
-  void updateBadgeForTab(tabId);
-});
-
+// Badge update triggers. Chrome maintains the blocked count itself
+// (displayActionCountAsBadgeText); we only need to re-sync the paused
+// override when a tab's URL changes (it may have moved onto / off a paused
+// site) or when the pause list changes (see storage.onChanged below).
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status === 'complete') {
+  if (changeInfo.url !== undefined || changeInfo.status === 'loading') {
     void updateBadgeForTab(tabId);
   }
 });
@@ -342,7 +331,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
       scheduleCosmeticRebuild();
     }
   } else if (area === 'local') {
-    if (PAUSED_HOSTS_KEY in changes) void reconcilePauseRules();
+    if (PAUSED_HOSTS_KEY in changes) {
+      void reconcilePauseRules();
+      void updateBadgeForAllTabs();
+    }
     // A refreshed per-source bundle landed (slice 5.5 auto-refresh).
     if (Object.keys(changes).some((k) => k.startsWith(COSMETIC_STORAGE_PREFIX))) {
       scheduleCosmeticRebuild();
@@ -461,29 +453,13 @@ async function currentTabHost(): Promise<string | null> {
   }
 }
 
-/**
- * Return the number of blocked requests the user has seen recently. Uses
- * `getMatchedRules` with the active tab as the scope, which requires the
- * `declarativeNetRequestFeedback` permission (already declared in
- * manifest.json).
- *
- * This is an approximation on purpose — Chrome rotates match records on a
- * window of a few minutes, so the number isn't a lifetime counter. Good
- * enough for the popup, which just wants to show the user "yes, this
- * extension is doing something".
- */
+/** Blocked-request count for the active tab's current page, as shown on
+ *  the badge (Chrome's native per-page DNR action count). */
 async function approximateBlockedCount(): Promise<number> {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab?.id) return 0;
-    const { rulesMatchedInfo } = await chrome.declarativeNetRequest.getMatchedRules({
-      tabId: tab.id,
-    });
-    return rulesMatchedInfo.length;
+    return tab?.id !== undefined ? await blockedCountForTab(tab.id) : 0;
   } catch (err) {
-    // getMatchedRules can throw if the active tab is a chrome:// page or
-    // if the feedback permission is missing in some Chrome versions. Don't
-    // let a count failure break the popup's primary signal.
     console.debug('[sw] approximateBlockedCount failed', err);
     return 0;
   }
