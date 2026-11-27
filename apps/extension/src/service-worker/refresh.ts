@@ -145,7 +145,19 @@ async function fetchSourceText(url: string): Promise<string> {
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} ${res.statusText} for ${url}`);
   }
-  return res.text();
+  const text = await res.text();
+  // Captive portals and CDN error pages answer 200 with HTML. Compiling
+  // that would at best yield nothing and at worst yield bogus selectors.
+  if (looksLikeHtml(text)) {
+    throw new Error(`response from ${url} is HTML, not a filter list`);
+  }
+  return text;
+}
+
+/** Heuristic: does this body look like an HTML document? Filter lists
+ *  start with `[Adblock ...]` or `!` comments, never with markup. */
+export function looksLikeHtml(text: string): boolean {
+  return /^\s*(?:<!doctype\s+html|<html[\s>]|<head[\s>])/i.test(text.slice(0, 512));
 }
 
 /**
@@ -217,7 +229,21 @@ async function refreshOneSource(
  * The caller-visible side effects are storage writes plus an updated
  * `lastRefreshed` timestamp on at least one success.
  */
-export async function runRefresh(): Promise<SourceRefreshOutcome[]> {
+let inFlight: Promise<SourceRefreshOutcome[]> | null = null;
+
+export function runRefresh(): Promise<SourceRefreshOutcome[]> {
+  // Single-flight: a duplicate alarm fire (or a future "Refresh now"
+  // button) while a pass is running joins it instead of starting a second
+  // concurrent fetch + compile of every list.
+  if (!inFlight) {
+    inFlight = doRunRefresh().finally(() => {
+      inFlight = null;
+    });
+  }
+  return inFlight;
+}
+
+async function doRunRefresh(): Promise<SourceRefreshOutcome[]> {
   const enabled = await readEnabledSources();
   if (enabled.length === 0) {
     console.debug('[refresh] no sources enabled; skipping');

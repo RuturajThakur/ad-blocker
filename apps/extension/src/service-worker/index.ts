@@ -15,11 +15,10 @@
 //     underlying *chunk* ids (`easylist-1`, `easylist-2`, ...). The SW
 //     translates source → chunk set here. See shared/messages.ts for why
 //     the two namespaces exist.
-//   - Reconcile DNR *session* rules against the per-site pause list in
-//     chrome.storage.local. Each paused eTLD+1 gets one allowAllRequests
-//     session rule. Session rules survive SW restarts but not browser
-//     restarts; the storage list is the source of truth and we rehydrate
-//     session rules from it on startup.
+//   - Reconcile a DNR *dynamic* rule against the per-site pause list in
+//     chrome.storage.local. All paused eTLD+1s share one allowAllRequests
+//     rule. The storage list is the source of truth; the rule persists
+//     across restarts and is re-reconciled on startup defensively.
 //   - Run the cosmetic-refresh alarm (slice 5.5). chrome.alarms fires
 //     ~weekly; the SW fetches each enabled list from upstream, compiles
 //     it via the wasm pipeline, and stashes the fresh `CosmeticBundle` in
@@ -108,7 +107,7 @@ async function reconcileRulesets(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Pause-on-host: storage + DNR session rules.
+// Pause-on-host: storage + DNR dynamic rule.
 // ---------------------------------------------------------------------------
 
 /** Write paused hosts back, normalised: lowercased, deduped, sorted. */
@@ -149,63 +148,69 @@ function reconcilePauseRules(): Promise<void> {
 }
 
 /**
- * Tear down our session rules in the reserved id range and rebuild them
- * from the current paused-hosts list. Always invoked through the
- * `reconcilePauseRules` queue above — never call this directly.
+ * Rebuild the pause rule from the current paused-hosts list. Always invoked
+ * through the `reconcilePauseRules` queue above — never call this directly.
  *
- * Each paused host gets one `allowAllRequests` rule scoped to that host's
- * eTLD+1 via `requestDomains`. Chrome's matcher already treats
- * `requestDomains: ["example.com"]` as "example.com or any subdomain", so
- * one rule covers `www.`, `m.`, `cdn.` etc. without us enumerating.
+ * All paused hosts share ONE dynamic `allowAllRequests` rule whose
+ * `requestDomains` lists every paused eTLD+1. Chrome already treats
+ * `requestDomains: ["example.com"]` as "example.com or any subdomain".
+ * Compared with the earlier one-session-rule-per-host design:
+ *   - It uses 1 of the 5,000 dynamic/session rule slots regardless of how
+ *     many sites are paused, so a long pause list can't overflow the cap
+ *     and fail the whole update.
+ *   - Dynamic rules persist across browser restarts, so pauses apply from
+ *     the very first request after launch instead of after the SW
+ *     rehydrates them.
  *
  * Priority sits above the static-rule ladder (1..4) so it wins all
- * conflicts. `allowAllRequests` extends the allow to the full frame tree
- * once it matches the main_frame request — which is what makes the
- * pause-on-host UX work: the user sees the page as if our extension
- * weren't installed at all.
+ * conflicts, and `allowAllRequests` extends the allow to the whole frame
+ * tree once it matches the main_frame request.
  */
 async function doReconcilePauseRules(): Promise<void> {
   const hosts = await readPausedHosts();
+  const inOurRange = (r: chrome.declarativeNetRequest.Rule): boolean =>
+    r.id >= PAUSE_RULE_ID_BASE && r.id <= PAUSE_RULE_ID_MAX;
 
-  // Read the current session rules and pick out only the ones in our
-  // reserved id range. Any other session rules (future dynamic features)
-  // belong to a different subsystem and we leave them alone.
-  const existing = await chrome.declarativeNetRequest.getSessionRules();
-  const ourIds = existing
-    .filter((r) => r.id >= PAUSE_RULE_ID_BASE && r.id <= PAUSE_RULE_ID_MAX)
-    .map((r) => r.id);
+  // Legacy cleanup: earlier versions kept one *session* rule per host in
+  // this id range. Remove any so they can't shadow the dynamic rule.
+  const legacy = (await chrome.declarativeNetRequest.getSessionRules()).filter(inOurRange);
+  if (legacy.length > 0) {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: legacy.map((r) => r.id),
+    });
+  }
 
-  // @types/chrome models RuleActionType and ResourceType as real string
-  // enums, so plain string literals don't satisfy the type even though
-  // they're exactly what Chrome expects on the wire. Two narrow casts
-  // here keep the rest of the rule object strictly typed (id/priority/
-  // requestDomains stay checked) without the heavier `as Rule[]` shotgun.
-  const addRules: chrome.declarativeNetRequest.Rule[] = hosts.map((host, i) => ({
-    id: PAUSE_RULE_ID_BASE + i,
-    priority: PAUSE_RULE_PRIORITY,
-    action: {
-      type: 'allowAllRequests' as chrome.declarativeNetRequest.RuleActionType,
-    },
-    condition: {
-      requestDomains: [host],
-      // allowAllRequests requires resource type to be one of main_frame /
-      // sub_frame. Including both means the allow propagates regardless
-      // of whether the user reaches the host via top-level navigation or
-      // an iframe.
-      resourceTypes: ['main_frame', 'sub_frame'] as chrome.declarativeNetRequest.ResourceType[],
-    },
-  }));
+  const existing = (await chrome.declarativeNetRequest.getDynamicRules()).filter(inOurRange);
 
-  if (ourIds.length === 0 && addRules.length === 0) return;
-  await chrome.declarativeNetRequest.updateSessionRules({
-    removeRuleIds: ourIds,
+  // @types/chrome models RuleActionType and ResourceType as string enums,
+  // so plain literals need narrow casts; the rest stays strictly typed.
+  const addRules: chrome.declarativeNetRequest.Rule[] =
+    hosts.length === 0
+      ? []
+      : [
+          {
+            id: PAUSE_RULE_ID_BASE,
+            priority: PAUSE_RULE_PRIORITY,
+            action: {
+              type: 'allowAllRequests' as chrome.declarativeNetRequest.RuleActionType,
+            },
+            condition: {
+              requestDomains: hosts,
+              // allowAllRequests only accepts main_frame / sub_frame.
+              resourceTypes: [
+                'main_frame',
+                'sub_frame',
+              ] as chrome.declarativeNetRequest.ResourceType[],
+            },
+          },
+        ];
+
+  if (existing.length === 0 && addRules.length === 0) return;
+  await chrome.declarativeNetRequest.updateDynamicRules({
+    removeRuleIds: existing.map((r) => r.id),
     addRules,
   });
-  console.debug('[sw] pause rules reconciled', {
-    removed: ourIds.length,
-    added: addRules.length,
-    hosts,
-  });
+  console.debug('[sw] pause rule reconciled', { hosts });
 }
 
 /**
@@ -259,9 +264,8 @@ chrome.runtime.onInstalled.addListener((details) => {
 chrome.runtime.onStartup.addListener(() => {
   console.debug('[sw] onStartup');
   void reconcileRulesets();
-  // Session rules are wiped on browser restart; rehydrate from storage
-  // so the user's pauses survive across restarts (the `local`-backed
-  // pausedHosts list does survive).
+  // The dynamic pause rule persists across restarts; reconcile anyway in
+  // case storage and DNR drifted (e.g. a crash between the two writes).
   void reconcilePauseRules();
   // Re-apply badge styling — Chrome persists the bg/text color within a
   // session but a browser restart resets them, so we set them again.
@@ -389,9 +393,6 @@ async function handleMessage(raw: unknown): Promise<Response> {
   const msg = raw as Message;
   switch (msg.type) {
     case 'popup:get-state':
-      return popupGetState();
-    case 'options:reload-rulesets':
-      await reconcileRulesets();
       return popupGetState();
     case 'popup:toggle-pause': {
       if (!msg.host) {

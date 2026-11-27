@@ -47,6 +47,7 @@ vi.mock('@ad-blocker/filter-compiler-js/compile-browser', () => ({
 // its `compile-browser` import resolves to the mock module declared above.
 import {
   isAutoRefreshEnabled,
+  looksLikeHtml,
   runRefresh,
   setupRefreshAlarm,
 } from './refresh.js';
@@ -247,6 +248,40 @@ describe('runRefresh()', () => {
     expect(typeof stubs.localStore[COSMETIC_LAST_REFRESHED_KEY]).toBe('string');
   });
 
+  it('rejects an HTML response (captive portal) and keeps last-known-good', async () => {
+    stubs.syncStore = { easylist: true, easyprivacy: false };
+    stubs.localStore[cosmeticStorageKey('easylist')] = {
+      generic_hide: ['.previous-good'],
+      domain_hide: {},
+      domain_exceptions: {},
+    };
+    stubs.fetchImpl = () =>
+      new Response('<!DOCTYPE html><html><body>Sign in to Wi-Fi</body></html>', {
+        status: 200,
+      });
+
+    const [outcome] = await runRefresh();
+
+    expect(outcome?.ok).toBe(false);
+    expect(compileMock).not.toHaveBeenCalled();
+    expect(stubs.localStore[cosmeticStorageKey('easylist')]).toEqual({
+      generic_hide: ['.previous-good'],
+      domain_hide: {},
+      domain_exceptions: {},
+    });
+  });
+
+  it('joins a concurrent call instead of starting a second pass', async () => {
+    stubs.syncStore = { easylist: true, easyprivacy: false };
+    stubs.fetchImpl = () => new Response('[Adblock Plus 2.0]', { status: 200 });
+    compileMock.mockResolvedValue(fakeReport({ generic_hide: ['.ad'] }));
+
+    const [a, b] = await Promise.all([runRefresh(), runRefresh()]);
+
+    expect(a).toBe(b);
+    expect(stubs.fetchCalls).toHaveLength(1);
+  });
+
   it('preserves last-known-good on fetch failure', async () => {
     stubs.syncStore = { easylist: true, easyprivacy: false };
     stubs.localStore[cosmeticStorageKey('easylist')] = {
@@ -327,5 +362,18 @@ describe('runRefresh()', () => {
 
     expect(out.every((o) => !o.ok)).toBe(true);
     expect(stubs.localStore[COSMETIC_LAST_REFRESHED_KEY]).toBeUndefined();
+  });
+});
+
+describe('looksLikeHtml()', () => {
+  it('flags HTML documents', () => {
+    expect(looksLikeHtml('<!DOCTYPE html><html>')).toBe(true);
+    expect(looksLikeHtml('  \n<html lang="en">')).toBe(true);
+    expect(looksLikeHtml('<head><title>x')).toBe(true);
+  });
+  it('accepts filter-list bodies', () => {
+    expect(looksLikeHtml('[Adblock Plus 2.0]\n! Title: EasyList')).toBe(false);
+    expect(looksLikeHtml('! comment\n##.ad\n||ads.example^')).toBe(false);
+    expect(looksLikeHtml('example.com##<html-ish>')).toBe(false);
   });
 });
