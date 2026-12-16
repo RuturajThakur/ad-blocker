@@ -49,6 +49,7 @@ import {
   type SourceId,
 } from '../shared/messages.js';
 import { readEnabledSources } from '../shared/prefs.js';
+import { popupRulesStorageKey } from '../shared/popup-rules.js';
 
 import type { CosmeticBundle } from '@ad-blocker/filter-compiler-js/compile-browser';
 
@@ -183,9 +184,11 @@ async function refreshOneSource(
   }
 
   let bundle: CosmeticBundle;
+  let popupRules: unknown[];
   try {
     const report = await compile(text);
     bundle = report.cosmetic_bundle;
+    popupRules = report.popup_rules ?? [];
   } catch (err) {
     return {
       sourceId,
@@ -211,7 +214,10 @@ async function refreshOneSource(
   }
 
   try {
-    await chrome.storage.local.set({ [cosmeticStorageKey(sourceId)]: bundle });
+    await chrome.storage.local.set({
+      [cosmeticStorageKey(sourceId)]: bundle,
+      [popupRulesStorageKey(sourceId)]: popupRules,
+    });
   } catch (err) {
     return {
       sourceId,

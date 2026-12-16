@@ -9,6 +9,8 @@ to hide ads that are already on the page.
   turn on the cookie-banner and annoyance lists.
 - **Hides leftover ad boxes**, the empty spaces and sponsored blocks that
   network blocking can't remove.
+- **Closes ad pop-ups**: when a page opens an ad in a new tab, the tab is
+  closed automatically. Tabs you open yourself are never touched.
 - **Hide anything yourself**: right-click → *Hide element…*, or click
   *Hide an element* in the toolbar popup. You can make the selection wider or
   narrower before saving.

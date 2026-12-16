@@ -166,6 +166,10 @@ pub struct CompileReport {
     /// DNR rules, ordered by source appearance. IDs are monotonic u32
     /// starting at 1 with no gaps for dropped rules.
     pub dnr_rules: Vec<DnrRule>,
+    /// `$popup` rules in DNR rule shape (no resource types), numbered from
+    /// 1 independently of `dnr_rules`. Not loadable as a DNR ruleset: the
+    /// extension matches them itself against URLs opened in new tabs.
+    pub popup_rules: Vec<DnrRule>,
     /// Every issue encountered during conversion. Presence of a
     /// `unsupported_option` or `malformed_option` kind means the matching
     /// source line did not produce a rule; `unknown_option` / `empty_option`
@@ -196,6 +200,7 @@ pub fn compile_to_report(input: &str) -> CompileReport {
         version: env!("CARGO_PKG_VERSION").to_string(),
         counts: TokenCounts::default(),
         dnr_rules: Vec::new(),
+        popup_rules: Vec::new(),
         diagnostics: Vec::new(),
         cosmetic_bundle: CosmeticBundle::default(),
     };
@@ -243,6 +248,10 @@ pub fn compile_to_report(input: &str) -> CompileReport {
 /// flat list. Pulled out so the two caller arms (Network / NetworkException)
 /// don't duplicate the bookkeeping.
 fn apply_outcome(out: emit::EmitOutcome, report: &mut CompileReport, next_id: &mut u32) {
+    if let Some(mut rule) = out.popup_rule {
+        rule.id = u32::try_from(report.popup_rules.len() + 1).unwrap_or(u32::MAX);
+        report.popup_rules.push(rule);
+    }
     if let Some(rule) = out.rule {
         report.dnr_rules.push(rule);
         // saturating_add so a pathological 4B-rule input can't panic in
@@ -395,6 +404,40 @@ example.com#@#.a
         assert!(v["cosmetic_bundle"]["domain_exceptions"].is_object());
         assert_eq!(v["dnr_rules"][0]["action"]["type"], "block");
         assert_eq!(v["dnr_rules"][0]["condition"]["urlFilter"], "||ads.com^");
+    }
+
+    #[test]
+    fn compile_routes_popup_rules_to_their_own_list() {
+        let src = "||ads.com^
+||pop.example^$popup
+@@||ok.example^$popup
+||both.example^$popup,script
+";
+        let r = compile_to_report(src);
+        let dnr: Vec<_> = r
+            .dnr_rules
+            .iter()
+            .map(|x| x.condition.url_filter.as_deref().unwrap())
+            .collect();
+        assert_eq!(dnr, vec!["||ads.com^", "||both.example^"]);
+        let pop: Vec<_> = r
+            .popup_rules
+            .iter()
+            .map(|x| (x.id, x.condition.url_filter.as_deref().unwrap()))
+            .collect();
+        assert_eq!(
+            pop,
+            vec![
+                (1, "||pop.example^"),
+                (2, "||ok.example^"),
+                (3, "||both.example^")
+            ]
+        );
+        assert_eq!(r.popup_rules[1].action, DnrAction::Allow);
+        // DNR ids stay gap-free.
+        assert_eq!(r.dnr_rules[1].id, 2);
+        let v = serde_json::to_value(&r).unwrap();
+        assert!(v["popup_rules"].is_array());
     }
 
     #[test]

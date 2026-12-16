@@ -90,6 +90,9 @@ export interface CompileReport {
   version: string;
   counts: TokenCounts;
   dnr_rules: DnrRule[];
+  /** `$popup` rules, DNR-shaped but matched by the extension itself
+   *  against URLs opened in new tabs (not loadable as a DNR ruleset). */
+  popup_rules: DnrRule[];
   diagnostics: CompileDiagnostic[];
   cosmetic_bundle: CosmeticBundle;
 }

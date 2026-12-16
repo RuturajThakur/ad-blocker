@@ -219,6 +219,8 @@ export interface BuildSummary {
       domainHideKeyCount: number;
       domainExceptionKeyCount: number;
     };
+    /** `$popup` rules written to assets/popup-<source>.json. */
+    popupRuleCount: number;
   }>;
 }
 
@@ -255,6 +257,7 @@ export function summarize(
           domainHideKeyCount: Object.keys(bundle.domain_hide).length,
           domainExceptionKeyCount: Object.keys(bundle.domain_exceptions).length,
         },
+        popupRuleCount: c.report.popup_rules.length,
       };
     }),
   };
@@ -283,7 +286,8 @@ function formatSummary(summary: BuildSummary): string {
     lines.push(
       `      cosmetic: ${nf.format(s.cosmetic.genericHideCount)} generic, ` +
         `${nf.format(s.cosmetic.domainHideKeyCount)} domain-scoped, ` +
-        `${nf.format(s.cosmetic.domainExceptionKeyCount)} exception domains`,
+        `${nf.format(s.cosmetic.domainExceptionKeyCount)} exception domains, ` +
+        `${nf.format(s.popupRuleCount)} popup rules`,
     );
   }
   return lines.join('\n');
@@ -345,6 +349,16 @@ export async function buildRulesets(
     writeJson(
       join(ASSETS_DIR, `cosmetic-${c.id}.json`),
       c.report.cosmetic_bundle,
+    );
+  }
+
+  // `$popup` rules per source, matched by the SW's popup closer. Compact
+  // JSON: EasyList has thousands and nobody reads this file by hand.
+  for (const c of compiled) {
+    writeFileSync(
+      join(ASSETS_DIR, `popup-${c.id}.json`),
+      JSON.stringify(c.report.popup_rules),
+      'utf8',
     );
   }
 

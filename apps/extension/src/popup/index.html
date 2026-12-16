@@ -88,9 +88,13 @@
         font-variant-numeric: tabular-nums;
       }
       .count span { color: var(--muted); }
+      .popups { margin-top: 4px; color: var(--muted); font-size: 12px; }
       body[data-state='paused'] .count,
       body[data-state='off'] .count,
-      body[data-state='na'] .count { display: none; }
+      body[data-state='na'] .count,
+      body[data-state='paused'] .popups,
+      body[data-state='off'] .popups,
+      body[data-state='na'] .popups { display: none; }
 
       button.primary {
         width: 100%;
@@ -162,6 +166,7 @@
         <div class="count">
           <strong id="count">0</strong><span>blocked on this page</span>
         </div>
+        <div id="popups" class="popups" hidden></div>
       </section>
       <button id="pause" class="primary" type="button" hidden>Pause on this site</button>
       <button id="pick" class="secondary" type="button" hidden>

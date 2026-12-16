@@ -74,6 +74,8 @@ export type Response =
       ok: true;
       enabled: boolean;
       blockedCount: number;
+      /** Ad pop-ups this tab opened that were closed (this session). */
+      popupsClosed: number;
       enabledRulesetIds: string[];
       currentHost: string | null;
       pausedOnCurrentHost: boolean;

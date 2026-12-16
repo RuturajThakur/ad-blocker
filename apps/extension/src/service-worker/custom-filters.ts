@@ -18,6 +18,7 @@ import {
   toDynamicRules,
   type CustomFiltersStatus,
 } from '../shared/custom-filters.js';
+import { CUSTOM_POPUP_KEY } from '../shared/popup-rules.js';
 
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -56,7 +57,7 @@ async function applyCustomFilters(): Promise<CustomFiltersStatus> {
     if (existingIds.length > 0) {
       await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: existingIds });
     }
-    await chrome.storage.local.remove(CUSTOM_COSMETIC_KEY);
+    await chrome.storage.local.remove([CUSTOM_COSMETIC_KEY, CUSTOM_POPUP_KEY]);
     await chrome.storage.local.set({ [CUSTOM_STATUS_KEY]: status });
     return status;
   }
@@ -71,9 +72,14 @@ async function applyCustomFilters(): Promise<CustomFiltersStatus> {
       addRules: rules as unknown as chrome.declarativeNetRequest.Rule[],
     });
     const bundle = report.cosmetic_bundle;
-    await chrome.storage.local.set({ [CUSTOM_COSMETIC_KEY]: bundle });
+    const popupRules = report.popup_rules ?? [];
+    await chrome.storage.local.set({
+      [CUSTOM_COSMETIC_KEY]: bundle,
+      [CUSTOM_POPUP_KEY]: popupRules,
+    });
 
-    status.networkRules = rules.length;
+    // `$popup` rules count as network rules for the status line.
+    status.networkRules = rules.length + popupRules.length;
     status.truncated = truncated;
     status.cosmeticRules =
       bundle.generic_hide.length +

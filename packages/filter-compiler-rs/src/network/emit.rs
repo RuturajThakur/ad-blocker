@@ -43,8 +43,15 @@ use crate::token::NetworkRule;
 #[derive(Debug, Clone, Default)]
 pub struct EmitOutcome {
     /// `Some` if a DNR rule was produced. `None` if the rule had to be
-    /// dropped — the reason is in `diagnostics`.
+    /// dropped (the reason is in `diagnostics`) or is popup-only.
     pub rule: Option<DnrRule>,
+    /// `Some` for `$popup` rules: the same condition, minus resource
+    /// types, for the extension's popup closer to match against URLs
+    /// opened in new tabs/windows. DNR can't tell a popup from a normal
+    /// page load, so these must not become DNR rules on their own (that
+    /// would also block the site when the user opens it directly). The
+    /// `id` is a placeholder; the caller numbers popup rules separately.
+    pub popup_rule: Option<DnrRule>,
     /// Everything that went sideways during conversion, with source line
     /// numbers attached. Includes both advisory warnings (rule still
     /// emitted) and fatal errors (rule dropped).
@@ -86,6 +93,7 @@ pub fn emit_network(
     {
         return EmitOutcome {
             rule: None,
+            popup_rule: None,
             diagnostics,
         };
     }
@@ -103,6 +111,7 @@ pub fn emit_network(
         });
         return EmitOutcome {
             rule: None,
+            popup_rule: None,
             diagnostics,
         };
     }
@@ -110,13 +119,29 @@ pub fn emit_network(
     let (action, priority) = action_and_priority(is_exception, parsed.opts.important);
     let condition = build_condition(rule.pattern, &parsed.opts);
 
+    // `$popup`: route to the popup list. Only when the author *also* named
+    // resource types (`$popup,script`, `$popup,document`) does a DNR rule
+    // remain, for those types alone.
+    let popup_rule = parsed.opts.popup.then(|| DnrRule {
+        id: 0,
+        priority,
+        action: action.clone(),
+        condition: DnrCondition {
+            resource_types: Vec::new(),
+            excluded_resource_types: Vec::new(),
+            ..condition.clone()
+        },
+    });
+    let keep_network = !parsed.opts.popup || !condition.resource_types.is_empty();
+
     EmitOutcome {
-        rule: Some(DnrRule {
+        rule: keep_network.then_some(DnrRule {
             id,
             priority,
             action,
             condition,
         }),
+        popup_rule,
         diagnostics,
     }
 }
@@ -135,28 +160,14 @@ fn action_and_priority(is_exception: bool, important: bool) -> (DnrAction, u32) 
 /// passed through verbatim — ABP's pattern grammar (`||`, `^`, `|`, `*`)
 /// is a subset of what Chrome's `urlFilter` accepts.
 fn build_condition(pattern: &str, opts: &NetworkOptions) -> DnrCondition {
-    // `$popup` — DNR has no popup-specific context, so the pragmatic
-    // mapping is `main_frame`. This is additive: if the rule already
-    // specified resource types (rare in real lists — almost all `$popup`
-    // rules stand alone), we *append* MainFrame so the popup block still
-    // happens without clobbering the author's intent. Guard against
-    // duplicates so `popup,document` doesn't produce `[MainFrame, MainFrame]`.
-    let mut resource_types: Vec<_> = opts
-        .resource_types
-        .iter()
-        .copied()
-        .map(Into::into)
-        .collect();
-    if opts.popup {
-        let main_frame = options::ResourceType::MainFrame.into();
-        if !resource_types.contains(&main_frame) {
-            resource_types.push(main_frame);
-        }
-    }
-
     DnrCondition {
         url_filter: Some(pattern.to_string()),
-        resource_types,
+        resource_types: opts
+            .resource_types
+            .iter()
+            .copied()
+            .map(Into::into)
+            .collect(),
         excluded_resource_types: opts
             .excluded_resource_types
             .iter()
@@ -342,56 +353,68 @@ mod tests {
     }
 
     #[test]
-    fn popup_alone_emits_main_frame_block_rule() {
+    fn popup_alone_goes_only_to_the_popup_list() {
         // Shape: `||badpop.example^$popup` — the dominant pattern in
-        // EasyList. Expect a block rule scoped to main_frame, no other
-        // resource types.
+        // EasyList. No DNR rule (that would also block direct visits);
+        // a popup rule with the same pattern and no resource types.
         let out = emit_network(&net("||badpop.example^", "popup"), false, 1, 42);
-        let r = unwrap_rule(out);
-        assert_eq!(r.action, DnrAction::Block);
-        assert_eq!(r.priority, 1);
-        assert_eq!(
-            r.condition.resource_types,
-            vec![ResourceTypeWire::MainFrame]
-        );
+        assert!(out.diagnostics.is_empty());
+        assert!(out.rule.is_none(), "popup-only rule must not reach DNR");
+        let p = out.popup_rule.expect("popup rule");
+        assert_eq!(p.action, DnrAction::Block);
+        assert_eq!(p.priority, 1);
+        assert_eq!(p.condition.url_filter.as_deref(), Some("||badpop.example^"));
+        assert!(p.condition.resource_types.is_empty());
     }
 
     #[test]
-    fn popup_with_third_party_preserves_domain_type() {
-        // The second-most common popup shape in EasyList combines
-        // `$popup,third-party`. Both fields should land in the condition.
-        let out = emit_network(&net("||tracker.example^", "popup,third-party"), false, 1, 1);
-        let r = unwrap_rule(out);
-        assert_eq!(
-            r.condition.resource_types,
-            vec![ResourceTypeWire::MainFrame]
+    fn popup_with_third_party_and_domain_keeps_context() {
+        // `$popup,third-party,domain=…` — third-party is judged against
+        // the opener page, and domain= names the opener.
+        let out = emit_network(
+            &net(
+                "||tracker.example^",
+                "popup,third-party,domain=site.example",
+            ),
+            false,
+            1,
+            1,
         );
-        assert_eq!(r.condition.domain_type, Some(DomainType::ThirdParty));
+        let p = out.popup_rule.expect("popup rule");
+        assert_eq!(p.condition.domain_type, Some(DomainType::ThirdParty));
+        assert_eq!(p.condition.initiator_domains, vec!["site.example"]);
     }
 
     #[test]
-    fn popup_appends_rather_than_overrides_explicit_resource_types() {
-        // Rare in real lists, but pin the semantics: if the author
-        // specified other resource types, popup adds main_frame rather
-        // than silently dropping their intent.
+    fn popup_exception_becomes_popup_allow() {
+        let out = emit_network(&net("||ok.example^", "popup"), true, 1, 1);
+        assert!(out.rule.is_none());
+        let p = out.popup_rule.expect("popup rule");
+        assert_eq!(p.action, DnrAction::Allow);
+        assert_eq!(p.priority, 2);
+    }
+
+    #[test]
+    fn popup_with_explicit_types_keeps_a_dnr_rule_for_those_types() {
+        // `$popup,script`: block the script everywhere (DNR) *and* popups.
         let out = emit_network(&net("||x.com^", "popup,script"), false, 1, 1);
-        let r = unwrap_rule(out);
-        assert_eq!(
-            r.condition.resource_types,
-            vec![ResourceTypeWire::Script, ResourceTypeWire::MainFrame]
-        );
-    }
+        let r = out.rule.expect("dnr rule");
+        assert_eq!(r.condition.resource_types, vec![ResourceTypeWire::Script]);
+        assert!(out.popup_rule.is_some());
 
-    #[test]
-    fn popup_plus_document_does_not_double_add_main_frame() {
-        // `$popup,document` — `document` already maps to main_frame.
-        // The popup branch must not append a duplicate.
         let out = emit_network(&net("||x.com^", "popup,document"), false, 1, 1);
-        let r = unwrap_rule(out);
+        let r = out.rule.expect("dnr rule");
         assert_eq!(
             r.condition.resource_types,
             vec![ResourceTypeWire::MainFrame]
         );
+        assert!(out.popup_rule.is_some());
+    }
+
+    #[test]
+    fn non_popup_rules_have_no_popup_rule() {
+        let out = emit_network(&net("||ads.example^", "script"), false, 1, 1);
+        assert!(out.popup_rule.is_none());
     }
 
     #[test]

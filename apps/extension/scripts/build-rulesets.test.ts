@@ -57,6 +57,7 @@ function report(
         cosmetic_exception: 0,
       },
       dnr_rules: [],
+      popup_rules: [],
       diagnostics: [],
       cosmetic_bundle: {
         generic_hide: bundle.generic_hide ?? [],

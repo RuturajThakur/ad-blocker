@@ -21,11 +21,9 @@
 //! - Party modifier: third-party / first-party (negatable).
 //! - Boolean flags: match-case, important (non-negatable, no value).
 //! - Domain list: domain=a.com|b.com|~c.com.
-//! - `$popup`: best-effort mapping to DNR `main_frame`. ABP `$popup`
-//!   targets URLs opened in a new window/tab; DNR has no popup-specific
-//!   context, so we treat it as a top-frame block. Minor over-block risk
-//!   when the URL is also navigated to directly — strictly better than
-//!   dropping the rule, which would lose the popup block entirely.
+//! - `$popup`: targets URLs opened in a new window/tab. DNR has no popup
+//!   context, so the emitter routes these to a separate popup-rule list
+//!   that the extension matches itself (closing matching new tabs).
 //! - Known-but-unsupported options: csp, redirect, redirect-rule,
 //!   removeparam, rewrite, webrtc, genericblock, generichide, elemhide,
 //!   document-hide. These produce `UnsupportedOption` errors — the
@@ -110,10 +108,8 @@ pub struct NetworkOptions {
     pub match_case: bool,
     /// Bumps this rule's priority so it wins ties against ordinary rules.
     pub important: bool,
-    /// `$popup` — target URLs opened as popups (new window/tab). DNR has
-    /// no popup context, so the emitter maps this to `main_frame` (plus
-    /// whatever other resource types the rule already declares). See the
-    /// module docs for the over-block trade-off.
+    /// `$popup` — target URLs opened as popups (new window/tab). The
+    /// emitter routes these to `CompileReport::popup_rules`.
     pub popup: bool,
 }
 

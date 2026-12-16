@@ -73,6 +73,16 @@ import {
 import { USER_RULES_KEY } from '../shared/user-rules.js';
 import { CUSTOM_COSMETIC_KEY } from '../shared/custom-filters.js';
 import { saveAndApplyCustomFilters } from './custom-filters.js';
+import {
+  affectsPopupRules,
+  invalidatePopupRules,
+  popupsClosedForTab,
+  setupPopupBlocker,
+} from './popup-blocker.js';
+
+// Event listeners must be registered synchronously at top level so Chrome
+// wakes this worker for them.
+setupPopupBlocker();
 import { runRefresh, setupRefreshAlarm } from './refresh.js';
 
 /**
@@ -379,6 +389,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     }
     if (SOURCE_IDS.some((id) => id in changes)) {
       scheduleCosmeticRebuild();
+      invalidatePopupRules();
     }
   } else if (area === 'local') {
     if (PAUSED_HOSTS_KEY in changes) {
@@ -392,6 +403,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (USER_RULES_KEY in changes || CUSTOM_COSMETIC_KEY in changes) {
       invalidateUserCosmetics();
     }
+    if (affectsPopupRules(Object.keys(changes))) invalidatePopupRules();
   }
 });
 
@@ -515,6 +527,10 @@ async function handleMessage(raw: unknown): Promise<Response> {
 async function popupGetState(): Promise<Response> {
   const enabledRulesetIds = await chrome.declarativeNetRequest.getEnabledRulesets();
   const blockedCount = await approximateBlockedCount();
+  const popupsClosed = await chrome.tabs
+    .query({ active: true, currentWindow: true })
+    .then(([tab]) => popupsClosedForTab(tab?.id))
+    .catch(() => 0);
   const currentHost = await currentTabHost();
   const pausedHosts = await readPausedHosts();
   const pausedOnCurrentHost =
@@ -528,6 +544,7 @@ async function popupGetState(): Promise<Response> {
     // way.
     enabled: enabledRulesetIds.length > 0,
     blockedCount,
+    popupsClosed,
     enabledRulesetIds,
     currentHost,
     pausedOnCurrentHost,

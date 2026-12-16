@@ -25,6 +25,7 @@ const pauseBtn = $<HTMLButtonElement>('pause');
 const pickBtn = $<HTMLButtonElement>('pick');
 const resumeAllBtn = $<HTMLButtonElement>('resume-all');
 const pausedCountEl = $('paused-count');
+const popupsEl = $('popups');
 
 /**
  * Send a message to the SW and resolve with its response. Wrapped by hand
@@ -66,6 +67,9 @@ function render(resp: Response): void {
   hostEl.textContent = host ?? 'This page';
   hostEl.title = host ?? '';
   countEl.textContent = resp.blockedCount.toLocaleString();
+  const closed = resp.popupsClosed ?? 0;
+  popupsEl.hidden = closed === 0;
+  popupsEl.textContent = `${closed.toLocaleString()} ad pop-up${closed === 1 ? '' : 's'} closed`;
 
   let state: ViewState;
   if (!resp.enabled) {
