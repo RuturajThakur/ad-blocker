@@ -11,6 +11,8 @@ to hide ads that are already on the page.
   network blocking can't remove.
 - **Closes ad pop-ups**: when a page opens an ad in a new tab, the tab is
   closed automatically. Tabs you open yourself are never touched.
+- **Strict mode for stubborn sites**: one click closes every tab the site
+  opens to another site and blocks all scripts from elsewhere.
 - **Hide anything yourself**: right-click → *Hide element…*, or click
   *Hide an element* in the toolbar popup. You can make the selection wider or
   narrower before saving.
@@ -64,6 +66,7 @@ should work the same way.
 | --- | --- |
 | See what's blocked on a page | Click the toolbar icon |
 | Turn blocking off on a site that broke | Popup → **Pause on this site**, or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> |
+| Stop a site that keeps opening ads | Popup → **Block all pop-ups & outside scripts** |
 | Remove an annoying element | Right-click it → **Hide element…** → adjust → **Hide** |
 | Undo a hidden element | Settings → **My filters** → remove it |
 | Add your own rules | Settings → **My filters** → **Custom rules**, then <kbd>Ctrl</kbd>+<kbd>S</kbd> |

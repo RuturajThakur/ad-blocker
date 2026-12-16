@@ -116,6 +116,22 @@ pub fn emit_network(
         };
     }
 
+    // Rule-fatal check 3: regex syntax Chrome's engine (RE2) doesn't have.
+    if let Some(feature) = regex_body(rule.pattern).and_then(unsupported_regex) {
+        diagnostics.push(Diagnostic {
+            line_no,
+            error: ConversionError::MalformedOption {
+                name: "pattern".into(),
+                reason: format!("regex {feature} is not supported by Chrome"),
+            },
+        });
+        return EmitOutcome {
+            rule: None,
+            popup_rule: None,
+            diagnostics,
+        };
+    }
+
     let (action, priority) = action_and_priority(is_exception, parsed.opts.important);
     let condition = build_condition(rule.pattern, &parsed.opts);
 
@@ -156,12 +172,40 @@ fn action_and_priority(is_exception: bool, important: bool) -> (DnrAction, u32) 
     }
 }
 
-/// Translate the typed options bundle into a DNR condition. Pattern is
-/// passed through verbatim — ABP's pattern grammar (`||`, `^`, `|`, `*`)
+/// The regex inside an ABP `/…/` pattern, or `None` for ordinary patterns.
+/// `/banner/*` is ordinary: only a pattern that also *ends* in `/` is a regex.
+fn regex_body(pattern: &str) -> Option<&str> {
+    pattern
+        .strip_prefix('/')?
+        .strip_suffix('/')
+        .filter(|body| !body.is_empty())
+}
+
+/// Names the first construct RE2 can't express (look-around, backreference).
+fn unsupported_regex(body: &str) -> Option<&'static str> {
+    if ["(?=", "(?!", "(?<=", "(?<!"]
+        .iter()
+        .any(|s| body.contains(s))
+    {
+        return Some("look-around");
+    }
+    let mut chars = body.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' && matches!(chars.next(), Some('1'..='9')) {
+            return Some("backreference");
+        }
+    }
+    None
+}
+
+/// Translate the typed options bundle into a DNR condition. `/…/` patterns
+/// become `regexFilter`; any other pattern is passed through verbatim — ABP's pattern grammar (`||`, `^`, `|`, `*`)
 /// is a subset of what Chrome's `urlFilter` accepts.
 fn build_condition(pattern: &str, opts: &NetworkOptions) -> DnrCondition {
+    let regex = regex_body(pattern);
     DnrCondition {
-        url_filter: Some(pattern.to_string()),
+        url_filter: regex.is_none().then(|| pattern.to_string()),
+        regex_filter: regex.map(str::to_string),
         resource_types: opts
             .resource_types
             .iter()
@@ -350,6 +394,44 @@ mod tests {
         let out = emit_network(&net("||x.com^", "xyzzy,zzz"), false, 137, 1);
         assert_eq!(out.diagnostics.len(), 2);
         assert!(out.diagnostics.iter().all(|d| d.line_no == 137));
+    }
+
+    #[test]
+    fn slash_wrapped_pattern_becomes_regex_filter() {
+        let r = unwrap_rule(emit_network(
+            &net(r"/^https?:\/\/ad[0-9]+\./", "script"),
+            false,
+            1,
+            1,
+        ));
+        assert_eq!(r.condition.url_filter, None);
+        assert_eq!(
+            r.condition.regex_filter.as_deref(),
+            Some(r"^https?:\/\/ad[0-9]+\.")
+        );
+        // Not regexes: no closing slash.
+        let r = unwrap_rule(emit_network(&net("/banner/*", ""), false, 1, 1));
+        assert_eq!(r.condition.url_filter.as_deref(), Some("/banner/*"));
+        assert_eq!(r.condition.regex_filter, None);
+        // Popup rules carry the regex too.
+        let p = emit_network(&net(r"/\.(club|top)\//", "popup"), false, 1, 1)
+            .popup_rule
+            .expect("popup rule");
+        assert_eq!(p.condition.regex_filter.as_deref(), Some(r"\.(club|top)\/"));
+    }
+
+    #[test]
+    fn regex_syntax_chrome_lacks_is_dropped_with_a_note() {
+        for p in [r"/ad(?!min)/", r"/(a)\1/"] {
+            let out = emit_network(&net(p, ""), false, 9, 1);
+            assert!(out.rule.is_none(), "{p}");
+            assert_eq!(out.diagnostics.len(), 1);
+            assert_eq!(out.diagnostics[0].line_no, 9);
+        }
+        // An escaped backslash followed by a digit is not a backreference.
+        assert!(emit_network(&net(r"/a\\1/", ""), false, 1, 1)
+            .rule
+            .is_some());
     }
 
     #[test]

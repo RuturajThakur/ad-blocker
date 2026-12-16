@@ -49,7 +49,7 @@ import {
   type Message,
   type Response,
 } from '../shared/messages.js';
-import { readPausedHosts, readSourcePrefs } from '../shared/prefs.js';
+import { readPausedHosts, readSourcePrefs, readStrictHosts } from '../shared/prefs.js';
 import {
   blockedCountForTab,
   initBadgeStyling,
@@ -73,6 +73,7 @@ import {
 import { USER_RULES_KEY } from '../shared/user-rules.js';
 import { CUSTOM_COSMETIC_KEY } from '../shared/custom-filters.js';
 import { saveAndApplyCustomFilters } from './custom-filters.js';
+import { reconcileStrictRule, replaceStrictHosts, toggleStrictHost } from './strict-sites.js';
 import {
   affectsPopupRules,
   invalidatePopupRules,
@@ -274,6 +275,7 @@ chrome.runtime.onInstalled.addListener((details) => {
   // console; Chrome keeps the extension loaded either way.
   void reconcileRulesets();
   void reconcilePauseRules();
+  void reconcileStrictRule();
   // Badge styling (colors) is global; the count is per-tab and gets
   // populated for the currently-focused tab here so the user sees a badge
   // immediately after install, not only after their next tab switch.
@@ -311,6 +313,7 @@ chrome.runtime.onStartup.addListener(() => {
   // The dynamic pause rule persists across restarts; reconcile anyway in
   // case storage and DNR drifted (e.g. a crash between the two writes).
   void reconcilePauseRules();
+  void reconcileStrictRule();
   // Re-apply badge styling — Chrome persists the bg/text color within a
   // session but a browser restart resets them, so we set them again.
   void initBadgeStyling().then(() => updateBadgeForAllTabs());
@@ -477,6 +480,18 @@ async function handleMessage(raw: unknown): Promise<Response> {
     case 'popup:resume-all':
       await clearAllPauses();
       return popupGetState();
+    case 'popup:toggle-strict': {
+      const host = typeof msg.host === 'string' ? etldPlusOne(msg.host) : null;
+      if (!host) return { ok: false, error: 'toggle-strict requires a host' };
+      await toggleStrictHost(host);
+      return popupGetState();
+    }
+    case 'options:set-strict-hosts':
+      if (!Array.isArray(msg.hosts)) {
+        return { ok: false, error: 'set-strict-hosts requires a hosts array' };
+      }
+      await replaceStrictHosts(msg.hosts.filter((h): h is string => typeof h === 'string'));
+      return popupGetState();
     case 'options:refresh-now':
       await runRefresh();
       return popupGetState();
@@ -535,6 +550,8 @@ async function popupGetState(): Promise<Response> {
   const pausedHosts = await readPausedHosts();
   const pausedOnCurrentHost =
     currentHost !== null && pausedHosts.includes(currentHost);
+  const strictOnCurrentHost =
+    currentHost !== null && (await readStrictHosts()).includes(currentHost);
   return {
     ok: true,
     // "Enabled" at the popup level means *any* chunk is active. If every
@@ -548,6 +565,7 @@ async function popupGetState(): Promise<Response> {
     enabledRulesetIds,
     currentHost,
     pausedOnCurrentHost,
+    strictOnCurrentHost,
     pausedHosts,
   };
 }

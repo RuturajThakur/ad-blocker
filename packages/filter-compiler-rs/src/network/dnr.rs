@@ -121,10 +121,14 @@ fn is_false(b: &bool) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct DnrCondition {
     /// ABP-ish pattern string (`||ads.example.com^`, `/banner/*`, etc.).
-    /// Optional only because Chrome also accepts regex-only conditions;
-    /// we never emit those in Phase 2.
+    /// `None` for regex rules, which use `regex_filter` instead (Chrome
+    /// rejects rules that set both).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url_filter: Option<String>,
+
+    /// RE2 pattern, for ABP `/…/` rules (slashes stripped).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub regex_filter: Option<String>,
 
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub resource_types: Vec<ResourceTypeWire>,

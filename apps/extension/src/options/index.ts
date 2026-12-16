@@ -14,12 +14,13 @@ import {
   PAUSED_HOSTS_KEY,
   SOURCE_DEFAULTS,
   SOURCE_IDS,
+  STRICT_HOSTS_KEY,
   TOGGLE_PAUSE_COMMAND,
   type Message,
   type RefreshAttempt,
   type Response,
 } from '../shared/messages.js';
-import { readPausedHosts, readSourcePrefs } from '../shared/prefs.js';
+import { readPausedHosts, readSourcePrefs, readStrictHosts } from '../shared/prefs.js';
 import { buildBackup, parseBackup } from '../shared/settings-backup.js';
 import { USER_RULES_KEY, readUserRules, type UserRule } from '../shared/user-rules.js';
 import {
@@ -134,11 +135,15 @@ function setupRefreshNow(): void {
   });
 }
 
-async function renderPausedSites(): Promise<void> {
-  const list = document.getElementById('pausedList');
-  const empty = document.getElementById('pausedEmpty');
+/** Fill one of the site lists, each row with a button that takes it off. */
+function renderSiteList(
+  prefix: 'paused' | 'strict',
+  hosts: readonly string[],
+  action: { label: string; aria: (host: string) => string; msg: (host: string) => Message; done: (host: string) => string },
+): void {
+  const list = document.getElementById(`${prefix}List`);
+  const empty = document.getElementById(`${prefix}Empty`);
   if (!list || !empty) return;
-  const hosts = await readPausedHosts().catch(() => [] as string[]);
   list.replaceChildren(
     ...hosts.map((host) => {
       const li = document.createElement('li');
@@ -148,12 +153,12 @@ async function renderPausedSites(): Promise<void> {
       name.title = host;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.textContent = 'Resume';
-      btn.setAttribute('aria-label', `Resume blocking on ${host}`);
+      btn.textContent = action.label;
+      btn.setAttribute('aria-label', action.aria(host));
       btn.addEventListener('click', async () => {
         btn.disabled = true;
-        const resp = await send({ type: 'popup:toggle-pause', host });
-        toast(resp.ok ? `Resumed on ${host}` : 'Could not resume — try again');
+        const resp = await send(action.msg(host));
+        toast(resp.ok ? action.done(host) : 'Could not save — try again');
         // storage.onChanged re-renders the list.
         btn.disabled = false;
       });
@@ -164,15 +169,34 @@ async function renderPausedSites(): Promise<void> {
   empty.hidden = hosts.length > 0;
 }
 
+async function renderPausedSites(): Promise<void> {
+  renderSiteList('paused', await readPausedHosts().catch(() => [] as string[]), {
+    label: 'Resume',
+    aria: (host) => `Resume blocking on ${host}`,
+    msg: (host) => ({ type: 'popup:toggle-pause', host }),
+    done: (host) => `Resumed on ${host}`,
+  });
+}
+
+async function renderStrictSites(): Promise<void> {
+  renderSiteList('strict', await readStrictHosts().catch(() => [] as string[]), {
+    label: 'Remove',
+    aria: (host) => `Turn off strict blocking on ${host}`,
+    msg: (host) => ({ type: 'popup:toggle-strict', host }),
+    done: (host) => `Back to normal blocking on ${host}`,
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Backup: export / import.
 // ---------------------------------------------------------------------------
 
 async function exportSettings(): Promise<void> {
-  const [lists, sync, pausedHosts, userRules, local] = await Promise.all([
+  const [lists, sync, pausedHosts, strictHosts, userRules, local] = await Promise.all([
     readSourcePrefs(),
     chrome.storage.sync.get([AUTO_REFRESH_KEY]),
     readPausedHosts().catch(() => [] as string[]),
+    readStrictHosts().catch(() => [] as string[]),
     readUserRules().catch(() => [] as UserRule[]),
     chrome.storage.local.get([CUSTOM_FILTERS_KEY]),
   ]);
@@ -183,6 +207,7 @@ async function exportSettings(): Promise<void> {
         ? (sync[AUTO_REFRESH_KEY] as boolean)
         : AUTO_REFRESH_DEFAULT,
     pausedHosts,
+    strictHosts,
     userRules,
     customFilters:
       typeof local[CUSTOM_FILTERS_KEY] === 'string' ? (local[CUSTOM_FILTERS_KEY] as string) : '',
@@ -205,6 +230,10 @@ async function importSettings(file: File): Promise<void> {
     if (parsed.pausedHosts) {
       const resp = await send({ type: 'options:set-paused-hosts', hosts: parsed.pausedHosts });
       if (!resp.ok) throw new Error('Could not restore paused sites.');
+    }
+    if (parsed.strictHosts) {
+      const resp = await send({ type: 'options:set-strict-hosts', hosts: parsed.strictHosts });
+      if (!resp.ok) throw new Error('Could not restore strict sites.');
     }
     if (parsed.userRules) {
       const resp = await send({ type: 'options:set-user-rules', rules: parsed.userRules });
@@ -398,6 +427,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (area !== 'local') return;
   if (PAUSED_HOSTS_KEY in changes) void renderPausedSites();
+  if (STRICT_HOSTS_KEY in changes) void renderStrictSites();
   if (USER_RULES_KEY in changes) void renderUserRules();
   // An import (or another options tab) replaced the custom rules: refresh
   // the editor, unless the user has unsaved edits here.
@@ -423,6 +453,7 @@ void Promise.all([
   bindToggle(AUTO_REFRESH_KEY, AUTO_REFRESH_DEFAULT),
   renderLastRefreshed(),
   renderPausedSites(),
+  renderStrictSites(),
   renderUserRules(),
   loadCustomFilters(),
 ]);

@@ -23,6 +23,8 @@ const hostEl = $('host');
 const noteEl = $('note');
 const pauseBtn = $<HTMLButtonElement>('pause');
 const pickBtn = $<HTMLButtonElement>('pick');
+const strictBtn = $<HTMLButtonElement>('strict');
+const strictHintEl = $('strict-hint');
 const resumeAllBtn = $<HTMLButtonElement>('resume-all');
 const pausedCountEl = $('paused-count');
 const popupsEl = $('popups');
@@ -59,6 +61,8 @@ function render(resp: Response): void {
     statusEl.textContent = 'Could not reach the extension';
     pauseBtn.hidden = true;
     pickBtn.hidden = true;
+    strictBtn.hidden = true;
+    strictHintEl.hidden = true;
     resumeAllBtn.hidden = true;
     return;
   }
@@ -83,7 +87,7 @@ function render(resp: Response): void {
     statusEl.textContent = 'Paused on this site';
   } else {
     state = 'active';
-    statusEl.textContent = 'Protection on';
+    statusEl.textContent = resp.strictOnCurrentHost ? 'Strict protection on' : 'Protection on';
   }
   setState(state);
 
@@ -92,6 +96,15 @@ function render(resp: Response): void {
   pauseBtn.hidden = !host || !resp.enabled;
   // The picker is useful only where cosmetic rules apply.
   pickBtn.hidden = state !== 'active';
+  strictBtn.hidden = state !== 'active';
+  strictHintEl.hidden = state !== 'active' || !resp.strictOnCurrentHost;
+  strictBtn.setAttribute('aria-pressed', String(resp.strictOnCurrentHost));
+  strictBtn.textContent = resp.strictOnCurrentHost
+    ? 'Turn off strict blocking'
+    : 'Block all pop-ups & outside scripts';
+  strictBtn.title = resp.strictOnCurrentHost
+    ? 'Go back to normal blocking on this site'
+    : 'On this site: close every tab it opens to another site, and block scripts from other sites';
   if (host) {
     pauseBtn.textContent = resp.pausedOnCurrentHost ? 'Resume on this site' : 'Pause on this site';
     pauseBtn.dataset.host = host;
@@ -109,9 +122,11 @@ function render(resp: Response): void {
  */
 async function mutate(msg: Message): Promise<void> {
   pauseBtn.disabled = true;
+  strictBtn.disabled = true;
   resumeAllBtn.disabled = true;
   const resp = await send(msg);
   pauseBtn.disabled = false;
+  strictBtn.disabled = false;
   resumeAllBtn.disabled = false;
   render(resp);
   if (!resp.ok) {
@@ -125,6 +140,11 @@ async function mutate(msg: Message): Promise<void> {
 pauseBtn.addEventListener('click', () => {
   const host = pauseBtn.dataset.host;
   if (host) void mutate({ type: 'popup:toggle-pause', host });
+});
+
+strictBtn.addEventListener('click', () => {
+  const host = pauseBtn.dataset.host;
+  if (host) void mutate({ type: 'popup:toggle-strict', host });
 });
 
 pickBtn.addEventListener('click', async () => {

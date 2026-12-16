@@ -25,6 +25,10 @@ export type Message =
   /** Options page settings import: replace the paused-hosts list. The SW
    *  normalises each entry to its eTLD+1 and drops invalid ones. */
   | { type: 'options:set-paused-hosts'; hosts: string[] }
+  /** Popup / options: turn strict mode on or off for a site (eTLD+1). */
+  | { type: 'popup:toggle-strict'; host: string }
+  /** Settings import: replace the strict-sites list. */
+  | { type: 'options:set-strict-hosts'; hosts: string[] }
   /** Popup "Hide an element": inject the picker into the active tab. */
   | { type: 'popup:start-picker' }
   /** Options "My filters": delete one user rule. */
@@ -79,6 +83,8 @@ export type Response =
       enabledRulesetIds: string[];
       currentHost: string | null;
       pausedOnCurrentHost: boolean;
+      /** Strict mode is on for `currentHost`. */
+      strictOnCurrentHost: boolean;
       pausedHosts: string[];
     }
   | { ok: false; error: string };
@@ -199,6 +205,16 @@ export const PAUSE_RULE_ID_MAX = 199_999;
  * whole frame tree once it matches the main_frame request.
  */
 export const PAUSE_RULE_PRIORITY = 5;
+
+/** `chrome.storage.local` key: eTLD+1 hosts with strict mode on (block all
+ *  third-party scripts, close tabs opened to other sites). */
+export const STRICT_HOSTS_KEY = 'strictHosts';
+/** The single dynamic rule covering every strict host. Outside the pause
+ *  (100,000s) and custom-filter (200,000s) id ranges. */
+export const STRICT_RULE_ID = 300_000;
+/** Beats list rules and ordinary exceptions; a pause still wins, and so
+ *  does an `@@…$important` custom rule (same priority, allow beats block). */
+export const STRICT_RULE_PRIORITY = 4;
 
 // ---------------------------------------------------------------------------
 // Auto-refresh (slice 5.5).

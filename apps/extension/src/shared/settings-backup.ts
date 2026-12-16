@@ -17,6 +17,8 @@ export interface SettingsBackup {
   lists: Partial<Record<SourceId, boolean>>;
   autoRefresh?: boolean;
   pausedHosts: string[];
+  /** Sites in strict mode. Optional so older backups still import. */
+  strictHosts?: string[];
   /** Element-hiding rules from the picker ("My filters"). Optional so
    *  backups from before the picker still import. */
   userRules?: UserRule[];
@@ -29,6 +31,8 @@ export interface SettingsBackup {
 export interface ParsedBackup {
   sync: Record<string, boolean>;
   pausedHosts: string[] | null;
+  /** Strict sites; `null` = leave untouched. */
+  strictHosts: string[] | null;
   /** Raw rule entries; the SW sanitizes them. `null` = leave untouched. */
   userRules: unknown[] | null;
   /** Custom rules text; `null` = leave untouched. */
@@ -39,6 +43,7 @@ export function buildBackup(input: {
   lists: Record<SourceId, boolean>;
   autoRefresh: boolean;
   pausedHosts: string[];
+  strictHosts?: string[];
   userRules?: UserRule[];
   customFilters?: string;
   now?: Date;
@@ -50,6 +55,7 @@ export function buildBackup(input: {
     lists: { ...input.lists },
     autoRefresh: input.autoRefresh,
     pausedHosts: [...input.pausedHosts],
+    strictHosts: [...(input.strictHosts ?? [])],
     userRules: [...(input.userRules ?? [])],
     customFilters: input.customFilters ?? '',
   };
@@ -80,13 +86,14 @@ export function parseBackup(text: string): ParsedBackup {
   }
   if (typeof obj.autoRefresh === 'boolean') sync[AUTO_REFRESH_KEY] = obj.autoRefresh;
 
-  const pausedHosts = Array.isArray(obj.pausedHosts)
-    ? obj.pausedHosts.filter((h): h is string => typeof h === 'string')
-    : null;
+  const strings = (v: unknown): string[] | null =>
+    Array.isArray(v) ? v.filter((h): h is string => typeof h === 'string') : null;
+  const pausedHosts = strings(obj.pausedHosts);
+  const strictHosts = strings(obj.strictHosts);
 
   const userRules = Array.isArray(obj.userRules) ? (obj.userRules as unknown[]) : null;
 
   const customFilters = typeof obj.customFilters === 'string' ? obj.customFilters : null;
 
-  return { sync, pausedHosts, userRules, customFilters };
+  return { sync, pausedHosts, strictHosts, userRules, customFilters };
 }

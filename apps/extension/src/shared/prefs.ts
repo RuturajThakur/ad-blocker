@@ -7,6 +7,7 @@ import {
   PAUSED_HOSTS_KEY,
   SOURCE_DEFAULTS,
   SOURCE_IDS,
+  STRICT_HOSTS_KEY,
   type SourceId,
 } from './messages.js';
 
@@ -48,6 +49,13 @@ export async function readPausedHosts(): Promise<string[]> {
   const raw = stored[PAUSED_HOSTS_KEY];
   if (!Array.isArray(raw)) return [];
   return raw.filter((x): x is string => typeof x === 'string');
+}
+
+/** eTLD+1 hosts with strict mode on. Rejects on a failed read, for the same
+ *  read-modify-write reason as `readPausedHosts`. */
+export async function readStrictHosts(): Promise<string[]> {
+  const raw: unknown = (await chrome.storage.local.get([STRICT_HOSTS_KEY]))[STRICT_HOSTS_KEY];
+  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
 }
 
 /**

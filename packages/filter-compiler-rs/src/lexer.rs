@@ -65,7 +65,7 @@ pub fn classify(raw: &str) -> TokenKind<'_> {
         Some(rest) => (rest, true),
         None => (trimmed, false),
     };
-    let (pattern, options) = match pattern_src.find('$') {
+    let (pattern, options) = match options_separator(pattern_src) {
         Some(i) => (&pattern_src[..i], &pattern_src[i + 1..]),
         None => (pattern_src, ""),
     };
@@ -123,9 +123,50 @@ fn find_cosmetic(s: &str) -> Option<CosmeticMatch<'_>> {
     })
 }
 
+/// Byte index of the `$` that starts the options, if any.
+///
+/// Normally the first `$`. Regex rules (`/…/$options`) may contain `$` as an
+/// end anchor, so for those it is the `$` right after the closing slash, and
+/// a bare `/…$/` has no options at all.
+fn options_separator(src: &str) -> Option<usize> {
+    if src.starts_with('/') {
+        if let Some(i) = src.rfind("/$") {
+            if i > 0 {
+                return Some(i + 1);
+            }
+        }
+        if src.len() > 2 && src.ends_with("$/") {
+            return None;
+        }
+    }
+    src.find('$')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regex_rules_split_after_the_closing_slash() {
+        for (src, pattern, options) in [
+            (
+                r"/^https?:\/\/[a-z]{10,}\/[a-z]$/$media,third-party",
+                r"/^https?:\/\/[a-z]{10,}\/[a-z]$/",
+                "media,third-party",
+            ),
+            (r"/ad[0-9]+\.js$/", r"/ad[0-9]+\.js$/", ""),
+            (r"/ad[0-9]+/$script", r"/ad[0-9]+/", "script"),
+            ("/banner/*$image", "/banner/*", "image"),
+            ("/ads.js$script", "/ads.js", "script"),
+        ] {
+            match first_kind(src) {
+                TokenKind::Network(r) => {
+                    assert_eq!((r.pattern, r.options), (pattern, options), "{src}");
+                }
+                other => panic!("expected Network, got {other:?}"),
+            }
+        }
+    }
 
     fn first_kind(src: &str) -> TokenKind<'_> {
         tokenize(src).next().unwrap().kind

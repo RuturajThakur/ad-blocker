@@ -10,6 +10,8 @@
 //      onCommitted) is matched against the enabled lists' popup rules plus
 //      the user's custom ones.
 //   3. On `block`, the tab is closed and counted against the opener tab.
+//      If the opening site is in strict mode, any address on another site is
+//      closed too, unless an exception rule allows it (e.g. sign-in pages).
 //
 // Only tabs opened *by a page* are considered, so typing an ad domain into
 // the address bar or opening a bookmark is never affected. Sites the user
@@ -17,11 +19,12 @@
 
 import { etldPlusOne } from '../shared/etld.js';
 import type { SourceId } from '../shared/messages.js';
-import { isHostPaused, readEnabledSources } from '../shared/prefs.js';
+import { isHostPaused, readEnabledSources, readStrictHosts } from '../shared/prefs.js';
 import {
   CUSTOM_POPUP_KEY,
   POPUP_RULES_PREFIX,
   PopupMatcher,
+  isCrossSite,
   isPopupRuleList,
   popupRulesAssetPath,
   popupRulesStorageKey,
@@ -34,8 +37,16 @@ const WATCH_MS = 8_000;
 /** chrome.storage.session key: popups closed per opener tab id. */
 const CLOSED_KEY = 'popupsClosed';
 
+interface Opener {
+  /** URL of the frame that opened the tab (what `domain=` refers to). */
+  frame: string | null;
+  /** URL of the page the user is on. Differs from `frame` for ad iframes;
+   *  pause and strict mode go by this one. */
+  page: string | null;
+}
+
 interface Watched {
-  opener: Promise<string | null>;
+  opener: Promise<Opener>;
   openerTabId: number;
   until: number;
 }
@@ -132,19 +143,21 @@ export async function popupsClosedForTab(tabId: number | undefined): Promise<num
 // Watching new tabs.
 // ---------------------------------------------------------------------------
 
-async function openerUrl(tabId: number, frameId: number): Promise<string | null> {
-  try {
-    const frame = await chrome.webNavigation.getFrame({ tabId, frameId });
-    if (frame?.url && /^https?:/i.test(frame.url)) return frame.url;
-  } catch {
-    // fall through to the tab URL
-  }
-  try {
-    const tab = await chrome.tabs.get(tabId);
-    return tab.url ?? null;
-  } catch {
-    return null;
-  }
+async function readOpener(tabId: number, frameId: number): Promise<Opener> {
+  const [frame, tab] = await Promise.all([
+    chrome.webNavigation.getFrame({ tabId, frameId }).catch(() => null),
+    chrome.tabs.get(tabId).catch(() => null),
+  ]);
+  const page = tab?.url ?? null;
+  const frameUrl = frame?.url && /^https?:/i.test(frame.url) ? frame.url : page;
+  return { frame: frameUrl, page: page ?? frameUrl };
+}
+
+/** Strict mode: does this tab leave a site the user locked down? */
+async function leavesStrictSite(url: string, page: string | null): Promise<boolean> {
+  const site = page ? etldPlusOne(page) : null;
+  if (!page || !site || !isCrossSite(url, page)) return false;
+  return (await readStrictHosts().catch(() => [] as string[])).includes(site);
 }
 
 async function check(tabId: number, url: string): Promise<void> {
@@ -156,9 +169,11 @@ async function check(tabId: number, url: string): Promise<void> {
   }
   if (!/^https?:/i.test(url)) return; // about:blank while the opener writes it
   const opener = await w.opener;
-  if (opener && (await isHostPaused(etldPlusOne(opener)))) return;
-  const verdict = (await getMatcher()).match(url, opener);
-  if (verdict !== 'block' || !watched.has(tabId)) return;
+  if (opener.page && (await isHostPaused(etldPlusOne(opener.page)))) return;
+  const verdict = (await getMatcher()).match(url, opener.frame);
+  if (verdict === 'allow') return;
+  if (verdict !== 'block' && !(await leavesStrictSite(url, opener.page))) return;
+  if (!watched.has(tabId)) return;
   watched.delete(tabId);
   try {
     await chrome.tabs.remove(tabId);
@@ -173,7 +188,7 @@ async function check(tabId: number, url: string): Promise<void> {
 export function setupPopupBlocker(): void {
   chrome.webNavigation.onCreatedNavigationTarget.addListener((d) => {
     watched.set(d.tabId, {
-      opener: openerUrl(d.sourceTabId, d.sourceFrameId),
+      opener: readOpener(d.sourceTabId, d.sourceFrameId),
       openerTabId: d.sourceTabId,
       until: Date.now() + WATCH_MS,
     });

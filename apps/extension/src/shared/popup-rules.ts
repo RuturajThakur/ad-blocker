@@ -10,6 +10,7 @@
 // would as DNR rules:
 //   - `urlFilter`: `||` domain anchor, `|` start/end anchor, `*` wildcard,
 //     `^` separator; case-insensitive unless `isUrlFilterCaseSensitive`.
+//   - `regexFilter`: a regular expression, same case rule.
 //   - `initiatorDomains` / `excludedInitiatorDomains`: the *opener* page's
 //     host (or a parent domain of it).
 //   - `domainType`: popup vs opener registrable domain.
@@ -32,6 +33,7 @@ export interface PopupRule {
   action: { type: string };
   condition: {
     urlFilter?: string;
+    regexFilter?: string;
     initiatorDomains?: string[];
     excludedInitiatorDomains?: string[];
     domainType?: 'firstParty' | 'thirdParty';
@@ -97,6 +99,15 @@ function hostOf(url: string): string | null {
   }
 }
 
+/** Whether two URLs belong to different sites (registrable domains, or
+ *  plain hosts for IPs / localhost). False if either can't be parsed. */
+export function isCrossSite(a: string, b: string): boolean {
+  const ha = hostOf(a);
+  const hb = hostOf(b);
+  if (!ha || !hb) return false;
+  return (etldPlusOne(ha) ?? ha) !== (etldPlusOne(hb) ?? hb);
+}
+
 interface Compiled {
   rule: PopupRule;
   re: RegExp | null;
@@ -108,10 +119,13 @@ export class PopupMatcher {
   constructor(rules: readonly PopupRule[]) {
     this.compiled = [];
     for (const rule of rules) {
-      const filter = rule.condition.urlFilter ?? '';
+      const { urlFilter = '', regexFilter, isUrlFilterCaseSensitive } = rule.condition;
+      const caseSensitive = isUrlFilterCaseSensitive === true;
       let re: RegExp | null = null;
       try {
-        re = urlFilterToRegExp(filter, rule.condition.isUrlFilterCaseSensitive === true);
+        re = regexFilter
+          ? new RegExp(regexFilter, caseSensitive ? '' : 'i')
+          : urlFilterToRegExp(urlFilter, caseSensitive);
       } catch {
         continue; // unparseable pattern: skip rather than throw for all rules
       }

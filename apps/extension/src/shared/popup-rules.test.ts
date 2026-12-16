@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { PopupMatcher, isPopupRuleList, urlFilterToRegExp, type PopupRule } from './popup-rules.js';
+import { PopupMatcher, isCrossSite, isPopupRuleList, urlFilterToRegExp, type PopupRule } from './popup-rules.js';
 
 let nextId = 1;
 const rule = (
@@ -52,6 +52,16 @@ describe('PopupMatcher', () => {
     expect(m.match('about:blank', 'https://news.example/')).toBeNull();
   });
 
+  it('matches regex rules, and skips ones that do not parse', () => {
+    const re = (regexFilter: string): PopupRule => ({
+      id: 1, priority: 1, action: { type: 'block' }, condition: { regexFilter },
+    });
+    const m = new PopupMatcher([re('^https?:\\/\\/.*\\.(club|top)\\/'), re('([')]);
+    expect(m.size).toBe(1);
+    expect(m.match('https://x.TOP/a', null)).toBe('block');
+    expect(m.match('https://x.example/a', null)).toBeNull();
+  });
+
   it('applies domain= to the opener page', () => {
     const m = new PopupMatcher([rule('||pop.example^', { initiatorDomains: ['streams.example'] })]);
     expect(m.match('https://pop.example/', 'https://www.streams.example/watch')).toBe('block');
@@ -81,6 +91,15 @@ describe('PopupMatcher', () => {
 
     const important = rule('||pop.example^', {}, 'block', 3);
     expect(new PopupMatcher([important, allow]).match('https://pop.example/', 'https://tickets.example/')).toBe('block');
+  });
+});
+
+describe('isCrossSite()', () => {
+  it('compares registrable domains', () => {
+    expect(isCrossSite('https://ads.example/x', 'https://comic.test/')).toBe(true);
+    expect(isCrossSite('https://img.comic.com/x', 'https://www.comic.com/')).toBe(false);
+    expect(isCrossSite('http://127.0.0.1/a', 'http://127.0.0.1:81/b')).toBe(false);
+    expect(isCrossSite('about:blank', 'https://comic.com/')).toBe(false);
   });
 });
 
