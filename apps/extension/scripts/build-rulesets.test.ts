@@ -23,6 +23,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   buildRulesets,
   chunkRules,
+  dropOversizedRegexes,
   summarize,
   type BuildSummary,
   type ChunkOutput,
@@ -36,6 +37,20 @@ import { CHUNKS_PER_SOURCE, type SourceId } from '../src/shared/messages.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EXT_ROOT = resolve(HERE, '..');
+
+describe('dropOversizedRegexes()', () => {
+  it('drops only regexes Chrome refuses to load', () => {
+    const rule = (id: number, condition: Record<string, unknown>): DnrRule => ({
+      id, priority: 1, action: { type: 'block' }, condition,
+    });
+    const kept = dropOversizedRegexes([
+      rule(1, { urlFilter: '||ads.example^' }),
+      rule(2, { regexFilter: String.raw`(https?:\/\/)104\.154\..{100,}` }),
+      rule(3, { regexFilter: String.raw`\/[0-9a-f]{32}\/invoke\.js` }),
+    ]);
+    expect(kept.map((r) => r.id)).toEqual([1, 3]);
+  });
+});
 
 /** Tiny helper — ergonomic CompileReport for merge/summarize tests. */
 function report(

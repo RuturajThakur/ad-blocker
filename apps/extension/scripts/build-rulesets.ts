@@ -100,6 +100,22 @@ interface CompiledSource {
   report: CompileReport;
 }
 
+/**
+ * Regex rules from the lists that Chrome refuses to load because they exceed
+ * its 2 KB compiled-size limit (`isRegexSupported` → memoryLimitExceeded).
+ * They can't take effect, and each one shipped shows up as a warning on the
+ * extension's Errors page. A new oversized regex upstream is harmless: Chrome
+ * skips it with a warning until it is added here.
+ */
+const OVERSIZED_REGEXES = new Set(
+  JSON.parse(readFileSync(join(EXT_ROOT, 'scripts/oversized-regexes.json'), 'utf8')) as string[],
+);
+
+/** `rules` without the ones Chrome would skip at load time. */
+export function dropOversizedRegexes(rules: readonly DnrRule[]): DnrRule[] {
+  return rules.filter((r) => !OVERSIZED_REGEXES.has(r.condition.regexFilter as string));
+}
+
 async function compileSource(entry: SourceEntry): Promise<CompiledSource> {
   const sourcePath = resolve(EXT_ROOT, entry.source);
   if (!existsSync(sourcePath)) {
@@ -113,6 +129,7 @@ async function compileSource(entry: SourceEntry): Promise<CompiledSource> {
   }
   const text = readFileSync(sourcePath, 'utf8');
   const report = await compile(text);
+  report.dnr_rules = dropOversizedRegexes(report.dnr_rules);
   return { id: entry.id, source: entry.source, report };
 }
 
