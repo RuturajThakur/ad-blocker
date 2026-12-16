@@ -22,6 +22,22 @@ to hide ads that are already on the page.
   file, then import them on another computer.
 - **Private**: it collects nothing and sends nothing. See [PRIVACY.md](PRIVACY.md).
 
+<p align="center">
+  <img src="docs/screenshots/popup.png" alt="Toolbar popup showing 47 requests blocked on this page, with Pause and Hide an element buttons" width="300">
+</p>
+
+**Hide anything with the element picker.** Click an element, adjust the
+selection with *Wider* or *Narrower*, then press *Hide*.
+
+![Element picker highlighting a newsletter box on a news page, with the selector #nl and Hide button](docs/screenshots/picker.png)
+
+**Settings** let you choose filter lists, manage paused sites, review the
+elements you've hidden and write custom rules.
+
+<p align="center">
+  <img src="docs/screenshots/options.png" alt="Settings page with filter list toggles, update options, paused sites, My filters and the custom rules editor" width="600">
+</p>
+
 ## Install
 
 1. Go to the [**Releases**](../../releases/latest) page and download
